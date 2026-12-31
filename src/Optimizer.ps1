@@ -84,6 +84,7 @@ namespace W11SO {
 $script:Xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Windows 11 Security Optimizer" Height="730" Width="1150"
         WindowStartupLocation="CenterScreen" Background="#0E1117" Foreground="#E6EDF3"
         FontFamily="Segoe UI" FontSize="13">
@@ -194,18 +195,21 @@ $script:Xaml = @'
     <ControlTemplate x:Key="ScrollVertical" TargetType="ScrollBar">
       <Border Background="{TemplateBinding Background}">
         <Track x:Name="PART_Track" IsDirectionReversed="True">
+          <!-- WPF keeps the handle at least half this long. -->
+          <Track.Resources><sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">72</sys:Double></Track.Resources>
           <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource ScrollPage}"/></Track.DecreaseRepeatButton>
           <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource ScrollPage}"/></Track.IncreaseRepeatButton>
-          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinHeight="28"/></Track.Thumb>
+          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}"/></Track.Thumb>
         </Track>
       </Border>
     </ControlTemplate>
     <ControlTemplate x:Key="ScrollHorizontal" TargetType="ScrollBar">
       <Border Background="{TemplateBinding Background}">
         <Track x:Name="PART_Track">
+          <Track.Resources><sys:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarButtonWidthKey}">72</sys:Double></Track.Resources>
           <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Style="{StaticResource ScrollPage}"/></Track.DecreaseRepeatButton>
           <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Style="{StaticResource ScrollPage}"/></Track.IncreaseRepeatButton>
-          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinWidth="28"/></Track.Thumb>
+          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}"/></Track.Thumb>
         </Track>
       </Border>
     </ControlTemplate>
@@ -414,7 +418,7 @@ $script:Xaml = @'
                       <DataTemplate>
                         <Grid Margin="0,0,10,10">
                           <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                          <TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold"/>
+                          <TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold" Width="18" TextAlignment="Center" HorizontalAlignment="Left"/>
                           <StackPanel Grid.Column="1">
                             <TextBlock Text="{Binding Name}" Foreground="#E6EDF3" TextWrapping="Wrap"/>
                             <TextBlock Text="{Binding NowText}" Foreground="#8B949E" FontSize="12" TextWrapping="Wrap"/>
@@ -439,7 +443,7 @@ $script:Xaml = @'
                         <Grid Margin="0,0,10,7" ToolTip="{Binding OpenText}">
                           <Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                           <TextBlock Text="{Binding Requirement}" Foreground="#E6EDF3" FontWeight="SemiBold"/>
-                          <TextBlock Grid.Column="1" Text="{Binding Title}" Foreground="#8B949E" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Title}" Foreground="#8B949E" TextWrapping="Wrap" Margin="0,0,10,0"/>
                           <TextBlock Grid.Column="2" Text="{Binding CountText}" Foreground="{Binding CountBrush}" FontWeight="SemiBold"/>
                         </Grid>
                       </DataTemplate>
@@ -463,7 +467,7 @@ $script:Xaml = @'
             <ListView.View>
               <GridView AllowsColumnReorder="False">
                 <GridViewColumn Header="" Width="36">
-                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold" Width="18" TextAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Check" Width="248">
                   <GridViewColumn.CellTemplate><DataTemplate><StackPanel>
@@ -476,7 +480,7 @@ $script:Xaml = @'
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Observed}" ToolTip="{Binding Observed}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Advice" Width="250">
-                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Advice}" ToolTip="{Binding Advice}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding AdviceText}" ToolTip="{Binding AdviceText}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Action" Width="74">
                   <GridViewColumn.CellTemplate><DataTemplate>
@@ -599,8 +603,10 @@ $script:Xaml = @'
                 <GridViewColumn Header="On" Width="60">
                   <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Tag="{Binding Name}" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Name" Width="200" DisplayMemberBinding="{Binding Name}"/>
-                <GridViewColumn Header="Publisher" Width="180" DisplayMemberBinding="{Binding Publisher}"/>
+                <GridViewColumn Header="Name" Width="200">
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Publisher" Width="160" DisplayMemberBinding="{Binding Publisher}"/>
                 <GridViewColumn Header="Signed" Width="80" DisplayMemberBinding="{Binding SignedText}"/>
                 <GridViewColumn Header="Type" Width="120" DisplayMemberBinding="{Binding Kind}"/>
                 <GridViewColumn Header="Command" Width="240">
@@ -895,6 +901,7 @@ function ConvertTo-SecRow {
     $brushHex = switch ($f.Status) { 'Pass'{'#3FB950'} 'Fail'{'#F85149'} 'Warning'{'#D29922'} default{'#2F81F7'} }
     $f | Add-Member -NotePropertyName StatusIcon  -NotePropertyValue ([string]$icon) -Force
     $f | Add-Member -NotePropertyName StatusBrush -NotePropertyValue ([string]$brushHex) -Force
+    $f | Add-Member -NotePropertyName AdviceText -NotePropertyValue $(if ($f.Status -eq 'Pass') { 'Nothing to do.' } else { [string]$f.Advice }) -Force
     $f | Add-Member -NotePropertyName NowText -NotePropertyValue ('{0}. Now: {1}' -f $f.Severity, $f.Observed) -Force
     $f | Add-Member -NotePropertyName FixVis -NotePropertyValue $(if ($f.Fixable -and $f.Status -ne 'Pass') { 'Visible' } else { 'Collapsed' }) -Force
     $ref = if ($f.PSObject.Properties.Name -contains 'Frameworks') { Format-FrameworkReference -Reference $f.Frameworks } else { '' }
@@ -987,7 +994,7 @@ function Start-SecurityScan {
         $script:UIRef.UI.SecList.ItemsSource = @($rows)
         $sc = $res.Score
         $script:UIRef.UI.CardScore.Text  = "$($sc.Score)"
-        $script:UIRef.UI.CardGrade.Text  = "Grade $($sc.Grade): $($sc.Pass) ok, $($sc.Warn) warnings, $($sc.Fail) failed"
+        $script:UIRef.UI.CardGrade.Text  = "Grade $($sc.Grade)`n$($sc.Pass) ok, $($sc.Warn) warnings, $($sc.Fail) failed"
         $script:UIRef.UI.CardIssues.Text = "$($sc.Warn + $sc.Fail)"
         Update-Dashboard -Rows @($rows)
         $script:UIRef.UI.StatusText.Text = "Security scan complete: score $($sc.Score)/100."
@@ -1223,7 +1230,7 @@ $script:ConsentXaml = @'
     <Border Grid.Row="2" Background="#0B0E14" BorderBrush="#2A3140" BorderThickness="0,1,0,0" Padding="22,14">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button x:Name="CCancel" Content="Cancel" Width="110" Height="36" Background="#21262D" Foreground="#E6EDF3" BorderThickness="0" Cursor="Hand" Margin="0,0,10,0"/>
-        <Button x:Name="COk" Content="Download &amp; Run" Width="150" Height="36" Background="#2F81F7" Foreground="White" BorderThickness="0" Cursor="Hand" IsEnabled="False"/>
+        <Button x:Name="COk" Content="Download &amp; Run" Width="150" Height="36" Background="#1F6FEB" Foreground="White" BorderThickness="0" Cursor="Hand" IsEnabled="False"/>
       </StackPanel>
     </Border>
   </Grid>
@@ -1650,7 +1657,7 @@ $script:ProToolsXaml = @'
                 <ComboBoxItem Content="high"/>
                 <ComboBoxItem Content="critical"/>
               </ComboBox>
-              <Button x:Name="HayRun" Content="Run" Height="34" Background="#2F81F7" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+              <Button x:Name="HayRun" Content="Run" Height="34" Background="#1F6FEB" Foreground="White" BorderThickness="0" Cursor="Hand"/>
             </StackPanel>
           </Grid>
         </Border>
@@ -1671,7 +1678,7 @@ $script:ProToolsXaml = @'
                 <ComboBoxItem Content="high"/>
                 <ComboBoxItem Content="critical"/>
               </ComboBox>
-              <Button x:Name="ChsRun" Content="Run" Height="34" Background="#2F81F7" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+              <Button x:Name="ChsRun" Content="Run" Height="34" Background="#1F6FEB" Foreground="White" BorderThickness="0" Cursor="Hand"/>
             </StackPanel>
           </Grid>
         </Border>
@@ -1685,7 +1692,7 @@ $script:ProToolsXaml = @'
               <TextBlock x:Name="AutInstalled" TextWrapping="Wrap" Foreground="#8B949E" FontSize="12" Margin="0,4,0,0"/>
             </StackPanel>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Width="130">
-              <Button x:Name="AutRun" Content="Run" Height="34" Background="#2F81F7" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+              <Button x:Name="AutRun" Content="Run" Height="34" Background="#1F6FEB" Foreground="White" BorderThickness="0" Cursor="Hand"/>
             </StackPanel>
           </Grid>
         </Border>

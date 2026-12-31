@@ -17,7 +17,7 @@ BeforeAll {
     $script:State = @{ IsAdmin = $true }
     $script:Main = @(Get-XamlStringFromScript -Path $script:Opt | Where-Object { $_.Name -eq 'script:Xaml' })[0].Xaml
     function ConvertFrom-Hex { param([string]$Hex) return [double[]]@(foreach ($i in 1, 3, 5) { [Convert]::ToInt32($Hex.Substring($i, 2), 16) }) }
-    function New-Result { param($Name, $Severity, $Status) [pscustomobject]@{ Id = $Name; Name = $Name; Severity = $Severity; Status = $Status; Fixable = $true; Observed = 'x' } }
+    function New-Result { param($Name, $Severity, $Status) [pscustomobject]@{ Id = $Name; Name = $Name; Severity = $Severity; Status = $Status; Fixable = $true; Observed = 'x'; Advice = 'Do this.' } }
 }
 
 Describe 'Window' {
@@ -33,6 +33,23 @@ Describe 'Window' {
             $r.StatusBrush | Should -BeOfType [string]
             $r.StatusBrush | Should -Match '^#[0-9A-F]{6}$'
             Get-ColorContrast -Front (ConvertFrom-Hex $r.StatusBrush) -Back (ConvertFrom-Hex '#161B22') | Should -BeGreaterThan 4.5
+        }
+        It 'gives advice only when there is something to do' {
+            (ConvertTo-SecRow (New-Result 'A' 'High' 'Pass')).AdviceText | Should -Be 'Nothing to do.'
+            (ConvertTo-SecRow (New-Result 'A' 'High' 'Fail')).AdviceText | Should -Be 'Do this.'
+        }
+        It 'keeps the text readable on every button and box that sets both colours, in every window' {
+            $seen = 0
+            foreach ($w in @(Get-XamlStringFromScript -Path $script:Opt)) {
+                foreach ($e in @(([xml]$w.Xaml).SelectNodes('//*[@Background and @Foreground]'))) {
+                    $front = $e.GetAttribute('Foreground') -replace '^White$', '#FFFFFF'
+                    $back = $e.GetAttribute('Background')
+                    if ($front -notmatch '^#[0-9A-Fa-f]{6}$' -or $back -notmatch '^#[0-9A-Fa-f]{6}$') { continue }
+                    $seen++
+                    Get-ColorContrast -Front (ConvertFrom-Hex $front) -Back (ConvertFrom-Hex $back) | Should -BeGreaterThan 4.5 -Because ('{0} in {1}' -f $e.OuterXml.Substring(0, [Math]::Min(120, $e.OuterXml.Length)), $w.Name)
+                }
+            }
+            $seen | Should -BeGreaterThan 6
         }
         It 'keeps the white text on a <S> label readable' -ForEach @(@{ S = 'Critical' }, @{ S = 'High' }, @{ S = 'Medium' }, @{ S = 'Low' }, @{ S = 'Info' }) {
             $card = ConvertTo-DfirCard ([pscustomobject]@{ Title = '[high] Log Cleared'; Severity = $S; Status = 'Alert'; Why = ''; WhatToDo = '' })

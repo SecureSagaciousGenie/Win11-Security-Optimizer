@@ -140,7 +140,7 @@ pre { white-space: pre-wrap; word-wrap: break-word; font-family: Consolas, monos
         foreach ($f in @($SecurityFindings | Where-Object { $_ })) {
             $cls = ([string]$f.Status).ToLowerInvariant()
             $ref = if ($f.PSObject.Properties.Name -contains 'Frameworks') { Format-FrameworkReference -Reference $f.Frameworks } else { '' }
-            [void]$sb.AppendLine(('<tr><td class="{0}">{1}</td><td>{2}</td><td>{3}</td><td>{4}</td><td>{5}</td><td>{6}</td><td>{7}</td></tr>' -f (& $h $cls), (& $h $f.Status), (& $h $f.Name), (& $h $f.Severity), (& $h $f.Observed), (& $h $f.Expected), (& $h $f.Advice), (& $h $ref)))
+            [void]$sb.AppendLine(('<tr><td class="{0}">{1}</td><td>{2}</td><td>{3}</td><td>{4}</td><td>{5}</td><td>{6}</td><td>{7}</td></tr>' -f (& $h $cls), (& $h $f.Status), (& $h $f.Name), (& $h $f.Severity), (& $h $f.Observed), (& $h $f.Expected), (& $h $(if ($f.Status -eq 'Pass') { 'Nothing to do.' } else { $f.Advice })), (& $h $ref)))
         }
         [void]$sb.AppendLine('</table>')
     }
