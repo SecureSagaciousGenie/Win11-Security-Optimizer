@@ -12,6 +12,8 @@ on:
       - '.github/workflows/integration.yml'
       - 'src/**'
       - 'config/**'
+      - 'module/**'
+      - 'Build-Module.ps1'
 
 permissions:
   contents: read
@@ -213,6 +215,7 @@ jobs:
         timeout-minutes: 80
         env:
           W11SO_SELFTEST_PROTOOLS: autoruns,hayabusa,chainsaw
+          W11SO_SELFTEST_PICTURES: ${{ runner.temp }}\pictures
           W11SO_GITHUB_TOKEN: ${{ github.token }}
         run: |
           $p = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', '.\src\Optimizer.ps1', '-SelfTest' -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.out.txt -RedirectStandardError selftest.err.txt
@@ -236,6 +239,14 @@ jobs:
           if (@($lines -match "SELFTEST_STEP '.*' skipped").Count -gt 0) { throw 'A self-test step was skipped.' }
           if (@($lines -match 'SELFTEST_STEPS ok').Count -eq 0) { throw 'Not every user action passed.' }
           if (@($lines -match 'SELFTEST_OK').Count -eq 0) { throw 'The self-test did not pass.' }
+
+      - name: Keep the pictures of the window for the README
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: ${{ runner.temp }}\pictures
+          if-no-files-found: warn
 
       - name: On failure, rerun with .NET exception tracing
         if: failure()
@@ -308,36 +319,37 @@ jobs:
           "MARKER=$marker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Control, an ordinary PowerShell window does load it
-        # Proves the plant works, so the checks below mean something.
+        # Proves the plant works, so the checks below mean something. The plant
+        # even answers to Join-Path, so these steps clear their own module path
+        # first and hand the planted one only to the program under test.
         run: |
-          $docs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'
-          $env:PSModulePath = "$docs;$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
-          & powershell.exe -NoProfile -Command 'Get-MpPreference | Out-Null'
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+          $ErrorActionPreference = 'Stop'
+          $planted = [Environment]::GetFolderPath('MyDocuments') + '\WindowsPowerShell\Modules;' + $env:PSModulePath
+          "PLANTED=$planted" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          [void](Test-Path -LiteralPath $env:MARKER)
+          $env:PSModulePath = $planted
+          & powershell.exe -NoProfile -Command 'Get-MpPreference | Out-Null; if ($null -eq (Join-Path C:\ x)) { ''Join-Path is planted too'' }'
           if (-not (Test-Path -LiteralPath $env:MARKER)) { throw 'The planted module was not loaded by the control, so this test proves nothing.' }
           Get-Content -LiteralPath $env:MARKER
           Remove-Item -LiteralPath $env:MARKER
 
       - name: The scan and the window ignore it
         run: |
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
           $ErrorActionPreference = 'Stop'
-          $docs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'
-          $fake = Join-Path $env:RUNNER_TEMP 'fake-programdata'
-          $log = Join-Path $env:RUNNER_TEMP 'planted-log-path.txt'
           $real = $env:ProgramData
+          $fake = $env:RUNNER_TEMP + '\fake-programdata'
+          $log = $env:RUNNER_TEMP + '\planted-log-path.txt'
+          $json = $env:RUNNER_TEMP + '\clean-scan.json'
           New-Item -ItemType Directory -Path $fake -Force | Out-Null
-          $env:PSModulePath = "$docs;$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
-          $env:W11SO_SESSION_LOG = $log
-          $env:ProgramData = $fake
-          $json = Join-Path $env:RUNNER_TEMP 'clean-scan.json'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson $json
-          if ($LASTEXITCODE -eq 3) { throw 'The scan failed.' }
-          'Scan findings: {0}' -f @((Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).Security).Count
           $probe = @'
-          . .\src\CleanStart.ps1
+          . ($PSScriptRoot + '\src\CleanStart.ps1')
           Use-CleanEnvironment
-          . .\src\SecurityCore.ps1
+          . ($PSScriptRoot + '\src\SecurityCore.ps1')
           Initialize-Core | Out-Null
           $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+          'Module path right after opening a runspace: ' + $env:PSModulePath
           Use-CleanEnvironment
           $ps = [powershell]::Create(); $ps.Runspace = $rs
           [void]$ps.AddScript({ $env:PSModulePath; (Get-Command Get-MpPreference).ModuleName })
@@ -346,26 +358,32 @@ jobs:
           'Log: ' + $script:Core.LogFile
           'Backups: ' + $script:Core.BackupDir
           'Temp: ' + $env:TEMP
-          'Temp access: ' + ((Get-Acl -LiteralPath $env:TEMP).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; '
-          'Log access: ' + ((Get-Acl -LiteralPath $script:Core.LogDir).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; '
+          'Temp access: ' + (@((Get-Acl -LiteralPath $env:TEMP).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; ')
+          'Log access: ' + (@((Get-Acl -LiteralPath $script:Core.LogDir).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; ')
           Add-Type -TypeDefinition 'public class W11Probe { public static int Two() { return 2; } }'
           'Compiled in the protected temp folder: ' + [W11Probe]::Two()
           $t = $env:TEMP; Remove-SecureTemp
           'Temp folder removed: ' + (-not (Test-Path -LiteralPath $t))
           'Next start trusts the folder: ' + (Test-TreeOwnership -Root (Join-Path $env:ProgramData 'Win11SecurityOptimizer'))
           '@
-          Set-Content -LiteralPath .\probe.ps1 -Value $probe -Encoding UTF8
-          $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\probe.ps1)
+          Set-Content -LiteralPath "$PWD\probe.ps1" -Value $probe -Encoding UTF8
+          $env:PSModulePath = $env:PLANTED
+          $env:W11SO_SESSION_LOG = $log
+          $env:ProgramData = $fake
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PWD\src\Scan.ps1" -OutJson $json
+          if ($LASTEXITCODE -eq 3) { throw 'The scan failed.' }
+          $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PWD\probe.ps1")
           $out
+          'Scan findings: {0}' -f @((Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).Security).Count
           foreach ($must in @('Background runspace: *| Defender', 'Compiled in the protected temp folder: 2', 'Temp folder removed: True', 'Next start trusts the folder: True')) {
             if (@($out | Where-Object { $_ -like $must }).Count -eq 0) { throw "Missing: $must" }
           }
           foreach ($line in @($out | Where-Object { $_ -match '^(Log|Backups|Temp): ' })) { if ($line -notlike "*$real*") { throw "Outside the real data folder: $line" } }
-          if (@($out | Where-Object { $_ -like 'Module path:*Documents*' -or $_ -like 'Background runspace:*Documents*' }).Count -gt 0) { throw 'The user module folder is still searched.' }
+          if (@($out | Where-Object { $_ -like 'Module path: *Documents*' -or $_ -like 'Background runspace:*Documents*' }).Count -gt 0) { throw 'The user module folder is still searched.' }
           if (Test-Path -LiteralPath $env:MARKER) { Get-Content -LiteralPath $env:MARKER; throw 'The planted module was loaded.' }
           if (Test-Path -LiteralPath $log) { throw 'The planted log path was used.' }
           if (@(Get-ChildItem -LiteralPath $fake -Recurse).Count -gt 0) { throw 'Something was written to the planted data folder.' }
-          'Planted module, log path and data folder were all ignored.'
+          Write-Output '::notice title=clean start::The planted module, log path and data folder were all ignored.'
 
   baseline:
     name: Baseline save and compare on real data
@@ -410,7 +428,19 @@ jobs:
           foreach ($f in @(Invoke-ExtraSecurityCheck)) { '  [{0}] {1}: {2} (fixable: {3})' -f $f.Status, $f.Id, $f.Observed, $f.Fixable }
           # Put WDigest in the unsafe state first so its fix and rollback both do real work.
           New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name 'UseLogonCredential' -Value 1 -PropertyType DWord -Force | Out-Null
-          $ids = @('WDIGEST', 'MDNS', 'SMB-SIGN', 'NBTNS')
+          $ids = @('WDIGEST', 'MDNS', 'SMB-SIGN', 'NBTNS', 'LOG-AUDIT', 'LOG-CMDLINE', 'LOG-PSBLOCK', 'LOG-SIZE', 'SS-BLOCK', 'UAC-ALWAYS')
+          # Defender answers on some runner images only.
+          try { [void](Get-AsrRuleState); $ids += 'ASR-CIS' } catch { 'Skipping ASR-CIS: {0}' -f $_.Exception.Message }
+          # The audit GUIDs must belong to the settings they are named after.
+          $list = @(& auditpol.exe /list '/subcategory:*' /v)
+          foreach ($s in $script:AuditSettings) {
+            $hit = @($list | Where-Object { $_ -like ('*{' + $s.Guid + '}*') })
+            if ($hit.Count -ne 1 -or $hit[0] -notlike ('*' + $s.Name + '*')) { throw ('GUID {0} is not {1}: {2}' -f $s.Guid, $s.Name, ($hit -join ' / ')) }
+          }
+          'All {0} audit GUIDs match their names.' -f $script:AuditSettings.Count
+          $auditBefore = Get-AuditPolicy
+          $sizeBefore = @($script:LogSizes.Keys | ForEach-Object { '{0}={1}' -f $_, (Get-WinEvent -ListLog $_).MaximumSizeInBytes })
+          $asrBefore = $(try { $a = Get-AsrRuleState; (@($a.Keys | Sort-Object | ForEach-Object { '{0}={1}' -f $_, $a[$_] }) -join ' ') } catch { '' })
           $before = @{}
           foreach ($id in $ids) { $before[$id] = [bool](Test-SecurityFixApplied -Id $id) }
           foreach ($id in $ids) {
@@ -430,6 +460,13 @@ jobs:
             '{0}: before {1}, after rollback {2}' -f $id, $before[$id], $after
             if ($after -ne $before[$id]) { throw "$id was not restored by the rollback script." }
           }
+          $auditAfter = Get-AuditPolicy
+          foreach ($g in $auditBefore.Keys) { if ($auditBefore[$g] -ne $auditAfter[$g]) { throw "Audit setting $g was $($auditBefore[$g]) and is $($auditAfter[$g]) after the rollback." } }
+          $sizeAfter = @($script:LogSizes.Keys | ForEach-Object { '{0}={1}' -f $_, (Get-WinEvent -ListLog $_).MaximumSizeInBytes })
+          if (($sizeBefore -join ' ') -ne ($sizeAfter -join ' ')) { throw ('Log sizes differ after the rollback: {0} / {1}' -f ($sizeBefore -join ' '), ($sizeAfter -join ' ')) }
+          $asrAfter = $(try { $a = Get-AsrRuleState; (@($a.Keys | Sort-Object | ForEach-Object { '{0}={1}' -f $_, $a[$_] }) -join ' ') } catch { '' })
+          if ($asrBefore -ne $asrAfter) { throw ('ASR rules differ after the rollback: {0} / {1}' -f $asrBefore, $asrAfter) }
+          Write-Output ('::notice title=undo::{0} fixes applied, checked and undone; every audit setting, log size and rule is back to what it was.' -f $ids.Count)
 
   sysmon:
     name: Sysmon enable and rollback on a real runner
@@ -464,6 +501,36 @@ jobs:
           'After rollback: state {0}, service {1}' -f $s.State, $s.Service
           if ($s.Installed) { throw 'Sysmon is still installed after the rollback.' }
 
+  package:
+    name: Gallery package, installed for everybody and run
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build, publish to a local gallery, install, scan
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Build-Module.ps1
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+          $feed = Join-Path $env:RUNNER_TEMP 'feed'
+          New-Item -ItemType Directory -Path $feed -Force | Out-Null
+          Register-PSRepository -Name Local -SourceLocation $feed -PublishLocation $feed -InstallationPolicy Trusted
+          Publish-Module -Path .\dist\Win11SecurityOptimizer -Repository Local -Force
+          Find-Module -Name Win11SecurityOptimizer -Repository Local | Format-List Name, Version, Author, Description, Tags, ProjectUri, LicenseUri
+          Install-Module -Name Win11SecurityOptimizer -Repository Local -Scope AllUsers -Force
+          $m = Get-Module -ListAvailable -Name Win11SecurityOptimizer
+          'Installed {0} in {1}' -f $m.Version, $m.ModuleBase
+          $r = Invoke-W11SecurityScan -Verbose
+          '{0} security results, score {1}, tool version {2}' -f @($r.Security).Count, $r.Score.Score, $r.Version
+          if (@($r.Security).Count -lt 30) { throw 'The scan returned too little.' }
+          $folder = @($r.Security | Where-Object { $_.Id -eq 'TOOL-FOLDER' })[0]
+          'Only administrators can change the installed copy: {0} ({1})' -f $folder.Status, $folder.Observed
+          if ($folder.Status -ne 'Pass') { throw 'The copy installed for everybody can be changed without administrator rights.' }
+          if (@(Get-W11FrameworkMap).Count -ne 40) { throw 'The framework map is incomplete.' }
+
   reporting:
     name: Headless scan, report and evidence pack on a real runner
     runs-on: windows-latest
@@ -477,13 +544,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $json = Join-Path $env:RUNNER_TEMP 'scan.json'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson $json -Deep
+          $page = Join-Path $env:RUNNER_TEMP 'scan.html'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson $json -OutHtml $page -Deep
           $code = $LASTEXITCODE
           'Scan.ps1 exit code: {0}' -f $code
           if ($code -eq 3) { throw 'Scan.ps1 reported an error.' }
           $j = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
           'JSON: {0} security findings, {1} investigate cards, recorded exit code {2}, score {3}' -f @($j.Security).Count, @($j.Investigate).Count, $j.ExitCode, $j.Score.Score
           if ([int]$j.ExitCode -ne $code) { throw 'The exit code does not match the JSON.' }
+          $bare = @($j.Security | Where-Object { -not $_.Frameworks -and $_.Id -notin @('TOOL-FOLDER', 'DEF-000') })
+          if ($bare.Count -gt 0) { throw ('No framework numbers on: {0}' -f (@($bare | ForEach-Object { $_.Id }) -join ', ')) }
+          foreach ($r in @($j.Requirements)) { '  {0} {1}: {2} of {3} passed, open: {4}' -f $r.Requirement, $r.Title, $r.Passed, $r.Checks, (@($r.Open) -join '; ') }
+          if (@($j.Requirements).Count -lt 10) { throw 'The summary by requirement is missing.' }
+          $text = Get-Content -LiteralPath $page -Raw
+          if ($text -notmatch 'By NIST SP 800-171 requirement' -or $text -match '<script') { throw 'The HTML report is not as expected.' }
           . .\src\SecurityCore.ps1
           Initialize-Core | Out-Null
           $html = New-HtmlReport -SecurityFindings @($j.Security) -DfirCards @($j.Investigate) -Tools @(Get-InstalledToolSummary) -MachineName $env:COMPUTERNAME
@@ -500,3 +574,10 @@ jobs:
           'Manifest verified for {0} files: {1}' -f @($m.Files).Count, ((@($m.Files) | ForEach-Object { $_.Path }) -join ', ')
           'Staging removed: {0}' -f (@(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Win11SecurityOptimizer\evidence') -Directory -Filter 'stage_*' -ErrorAction SilentlyContinue).Count -eq 0)
           'Base tree owned by Administrators/SYSTEM: {0}' -f (Test-TreeOwnership -Root (Join-Path $env:ProgramData 'Win11SecurityOptimizer'))
+
+      - name: Keep the sample report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-report
+          path: ${{ runner.temp }}\scan.html
+          if-no-files-found: error

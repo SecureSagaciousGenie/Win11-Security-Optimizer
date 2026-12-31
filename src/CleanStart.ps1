@@ -28,11 +28,14 @@ function Get-CleanEnvironment {
     $windows = $SystemFolder.Substring(0, $SystemFolder.LastIndexOf('\'))
     $drive = $SystemFolder.Substring(0, 2)
     if (-not $DataFolder) {
-        $key = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
-        $DataFolder = [string][Microsoft.Win32.Registry]::GetValue($key, 'ProgramData', '')
+        # Read as written. The normal way fills in %SystemDrive% from the
+        # environment, which is the very thing that cannot be trusted here.
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList')
+        if ($key) {
+            $DataFolder = [string]$key.GetValue('ProgramData', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $key.Close()
+        }
     }
-    # Only the drive can be a variable in this value. Fill it in by hand, because
-    # expanding it would read the environment again.
     $DataFolder = $DataFolder -replace '(?i)%SystemDrive%', $drive
     if ($DataFolder -notmatch '^[A-Za-z]:\\[^%]+$') { $DataFolder = $drive + '\ProgramData' }
 

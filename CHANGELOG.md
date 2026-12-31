@@ -4,19 +4,54 @@ Author: Ahmad Shaukat
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.3.0] - Unreleased
+
+### Security
+- An elevated run no longer trusts what a normal program can set. Up to 1.2.0 it
+  loaded PowerShell modules from the user's Documents folder first and took its
+  data folder and log path from environment variables. A program running as the
+  same user could plant a module or change a variable and have its code run, or
+  files written, as administrator the next time the tool was started. Now
+  `CleanStart.ps1` runs before anything else and puts back the paths Windows
+  itself reports. Everyone on 1.2.0 or older should update.
+- Session logs, Hayabusa and Chainsaw results and temp files of an elevated run
+  moved from the user's folders to folders only administrators can change.
+- The rollback script loads the modules of Windows only, and its instructions
+  use `-NoProfile`.
+- `Start.bat` clears the variables that make .NET load a profiler DLL, and works
+  from a folder with a quote in its name.
 
 ### Added
-- `docs/FRAMEWORK-MAPPING.md` maps every fix to NIST SP 800-171 Rev 2 and Rev 3,
-  the CIS Benchmarks and MITRE D3FEND, and says where a fix is weaker than CIS.
+- **Evidence logging:** the 27 audit settings of the CIS benchmark, command lines
+  in process events, PowerShell script logging and larger event logs. Each fix
+  only adds and can be undone.
+- **Optional CIS level fixes**, offered one by one: the other eight ASR rules,
+  SmartScreen that cannot be clicked away and an administrator prompt every time.
+- NIST SP 800-171, CIS and MITRE D3FEND numbers under each check in the window,
+  in the report and in the JSON, with a summary by requirement.
+  `docs/FRAMEWORK-MAPPING.md` lists them and says where a fix is weaker than CIS.
+- A check that tells you when normal programs can change this tool's own folder.
+- `Scan.ps1 -OutHtml` writes the report without the window.
+- A PowerShell Gallery package with `Invoke-W11SecurityScan`,
+  `Start-W11SecurityOptimizer` and `Get-W11FrameworkMap`. Not published yet.
+- Release files carry a signed record of the build, which `gh attestation verify`
+  checks.
+- `docs/THREAT-MODEL.md`, `MAINTAINERS.md`, `CONTRIBUTING.md` and issue forms.
 - `SECURITY.md` states authorized use and a second way to report privately.
-- Dependabot keeps the workflow actions current.
 
 ### Changed
-- Workflow actions moved off Node.js 20 and are pinned to a commit.
+- Four new logging checks count towards the score, so the score of an unchanged
+  PC can drop by up to 7 points.
+- Workflow actions moved off Node.js 20, are pinned to a commit and are kept
+  current by Dependabot.
 - The license names the maintainer.
 - The README says that the JSON backup covers registry changes. It said every
   change; other changes are undone by the rollback script.
+
+### Fixed
+- **Open Backup Folder** opens the folder the backups are really in.
+- `Start.bat` keeps Windows line endings in the zip. With the wrong ones cmd.exe
+  can miss a label.
 
 ## [1.2.0] - 2026-10-12
 

@@ -14,6 +14,10 @@ Benchmarks. Checked on 31 December 2026 against:
 
 The CIS numbers were read from Tenable's audit files for these versions.
 
+The same numbers are in the tool: under each check in the Security tab, in the
+HTML report and in the JSON of the headless scan. Both come from
+`src/features/Frameworks.ps1`, and a test compares it with this page.
+
 The numbers move between versions. Check them against your own copy before you
 use them in an audit.
 
@@ -37,7 +41,10 @@ How close to CIS:
 - **Weaker:** CIS asks for more.
 - **None:** no CIS item for it.
 
-7 fixes set the same value, 11 have the same effect, 6 are weaker and 3 have no CIS item.
+12 fixes set the same value, 13 have the same effect, 6 are weaker and 3 have no CIS item.
+
+Three of the weaker ones have an optional stricter fix that reaches the CIS level:
+`ASR-CIS`, `SS-BLOCK` and `UAC-ALWAYS`.
 
 | Fix | 800-171 Rev 2 | 800-171 Rev 3 | CIS item | How close | Closest D3FEND technique |
 |---|---|---|---|---|---|
@@ -45,28 +52,35 @@ How close to CIS:
 | `DEF-CLOUD` | 3.14.2 | 03.14.02 | Defender 1.5.3, 1.5.4 | Same effect | D3-FHRA File Hash Reputation Analysis |
 | `DEF-PUA` | 3.14.2 | 03.14.02 | Defender 1.16 | Same effect | D3-EDL Executable Denylisting |
 | `DEF-SIG` | 3.14.4 | 03.14.02 | None | None | D3-SU Software Update |
-| `DEF-ASR` | 3.14.2 | 03.14.02 | Defender 1.6.1 | Weaker: 8 of the 16 rules | D3-ACH Application Configuration Hardening |
+| `DEF-ASR` | 3.14.2 | 03.14.02 | Defender 1.6.1 | Weaker: 8 of the 16 rules; `ASR-CIS` adds the rest | D3-ACH Application Configuration Hardening |
 | `FW-Domain` | 3.13.1, 3.13.6 | 03.13.01, 03.13.06 | 9.1.1 | Same effect | D3-ITF Inbound Traffic Filtering |
 | `FW-Private` | 3.13.1, 3.13.6 | 03.13.01, 03.13.06 | 9.2.1 | Same effect | D3-ITF Inbound Traffic Filtering |
 | `FW-Public` | 3.13.1, 3.13.6 | 03.13.01, 03.13.06 | 9.3.1 | Same effect | D3-ITF Inbound Traffic Filtering |
-| `SS-EXPLORER` | 3.14.2 | 03.14.02 | 18.10.77.2.1 | Weaker: warns, but the user can still go on | D3-FHRA File Hash Reputation Analysis |
+| `SS-EXPLORER` | 3.14.2 | 03.14.02 | 18.10.77.2.1 | Weaker: warns, but the user can still go on; `SS-BLOCK` stops that | D3-FHRA File Hash Reputation Analysis |
 | `UAC-ENABLE` | 3.1.5, 3.1.7 | 03.01.05, 03.01.07 | 2.3.17.6 | Same value | D3-UAP User Account Permissions |
-| `UAC-CONSENT` | 3.1.7 | 03.01.07 | 2.3.17.2 | Weaker: sets 5, CIS asks for 1 or 2. A PC already on 1 or 2 is left alone | D3-UAP User Account Permissions |
+| `UAC-CONSENT` | 3.1.7 | 03.01.07 | 2.3.17.2 | Weaker: sets 5, CIS asks for 1 or 2; `UAC-ALWAYS` sets 2 | D3-UAP User Account Permissions |
 | `UAC-SECUREDESK` | 3.1.7 | 03.01.07 | 2.3.17.7 | Same value | D3-UAP User Account Permissions |
 | `SMB1` | 3.4.6, 3.4.7 | 03.04.06 | 18.4.2, 18.4.3 | Same effect: removes the feature | D3-PH Platform Hardening |
 | `LLMNR` | 3.4.6, 3.4.7 | 03.04.06 | 18.6.4.4 | Same value | D3-PH Platform Hardening |
 | `AUTORUN` | 3.4.6, 3.14.2 | 03.04.06, 03.14.02 | 18.10.8.3 | Same value | D3-PH Platform Hardening |
 | `ACCT-GUEST` | 3.1.1, 3.5.1 | 03.01.01, 03.05.01 | 2.3.1.1 | Same value | D3-AL Account Locking |
 | `WU-SVC` | 3.14.1 | 03.14.01 | 18.10.94.2.1 | Weaker: turns the service back on, sets no update policy | D3-SU Software Update |
-| `HVCI` | 3.4.2 only | 03.04.02 only | 18.9.5.3 | Weaker: no UEFI lock | D3-DLIC Driver Load Integrity Checking |
+| `HVCI` | 3.4.2 only | 03.04.02 only | 18.9.5.3 | Weaker: no UEFI lock, because a lock cannot be undone | D3-DLIC Driver Load Integrity Checking |
 | `RDP-ENABLED` | 3.1.12, 3.4.7 | 03.01.12, 03.04.06 | 18.10.57.3.2.1 (Level 2) | Same effect | D3-PH Platform Hardening |
 | `RDP-NLA` | 3.1.12, 3.5.2 | 03.01.12, 03.05.01 | 18.10.57.3.9.4 | Same effect | D3-AA Agent Authentication |
-| `LSA-PPL` | 3.4.2 only | 03.04.02 only | 18.9.27.2 | Weaker: no UEFI lock | D3-KBPI Kernel-based Process Isolation |
+| `LSA-PPL` | 3.4.2 only | 03.04.02 only | 18.9.27.2 | Weaker: no UEFI lock, because a lock cannot be undone | D3-KBPI Kernel-based Process Isolation |
 | `WDIGEST` | 3.5.10 | 03.05.07 | 18.4.7 | Same value | D3-CH Credential Hardening |
 | `PSV2` | 3.4.6, 3.4.7 | 03.04.06 | None | None | D3-PH Platform Hardening |
 | `NBTNS` | 3.4.6, 3.4.7 | 03.04.06 | 18.6.4.2 | Same effect: off on every adapter present, CIS asks for public networks | D3-PH Platform Hardening |
 | `MDNS` | 3.4.6, 3.4.7 | 03.04.06 | 18.6.4.1 | Same effect | D3-PH Platform Hardening |
 | `SMB-SIGN` | 3.13.15 | 03.13.15 | 2.3.8.1, 2.3.9.2 | Same value | D3-MAN Message Authentication |
+| `LOG-AUDIT` | 3.3.1, 3.3.2 | 03.03.01, 03.03.03 | 2.3.2.1, 17.1.1 to 17.9.5 | Same value | D3-OSM Operating System Monitoring |
+| `LOG-CMDLINE` | 3.3.1 | 03.03.02 | 18.9.3.1 | Same value | D3-PSA Process Spawn Analysis |
+| `LOG-PSBLOCK` | 3.3.1 | 03.03.01 | 18.10.88.1 (Level 2) | Same value | D3-SEA Script Execution Analysis |
+| `LOG-SIZE` | 3.3.1 | 03.03.03 | 18.10.26.1.2, 18.10.26.2.2, 18.10.26.3.2, 18.10.26.4.2 | Same effect | D3-OSM Operating System Monitoring |
+| `ASR-CIS` | 3.14.2 | 03.14.02 | Defender 1.6.1 | Same effect: with `DEF-ASR`, all 16 rules | D3-ACH Application Configuration Hardening |
+| `SS-BLOCK` | 3.14.2 | 03.14.02 | 18.10.77.2.1 | Same value | D3-FHRA File Hash Reputation Analysis |
+| `UAC-ALWAYS` | 3.1.7 | 03.01.07 | 2.3.17.2 | Same value | D3-UAP User Account Permissions |
 | `SYSMON` | 3.3.1, 3.14.6 | 03.03.01, 03.14.06 | None | None | D3-OSM Operating System Monitoring |
 
 ## Checks that only report

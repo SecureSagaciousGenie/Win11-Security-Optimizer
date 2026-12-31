@@ -323,10 +323,17 @@ $script:Xaml = @'
                 <GridViewColumn Header="" Width="34">
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Check" Width="260" DisplayMemberBinding="{Binding Name}"/>
+                <GridViewColumn Header="Check" Width="270">
+                  <GridViewColumn.CellTemplate><DataTemplate><StackPanel>
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding RefText}" TextWrapping="Wrap" FontSize="11" Foreground="#8B949E"/>
+                  </StackPanel></DataTemplate></GridViewColumn.CellTemplate>
+                </GridViewColumn>
                 <GridViewColumn Header="Severity" Width="80" DisplayMemberBinding="{Binding Severity}"/>
                 <GridViewColumn Header="Current" Width="190" DisplayMemberBinding="{Binding Observed}"/>
-                <GridViewColumn Header="Advice" Width="250" DisplayMemberBinding="{Binding Advice}"/>
+                <GridViewColumn Header="Advice" Width="250">
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Advice}" ToolTip="{Binding Advice}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                </GridViewColumn>
                 <GridViewColumn Header="Action" Width="90">
                   <GridViewColumn.CellTemplate><DataTemplate>
                     <Button Content="Fix" Tag="{Binding Id}" Padding="12,4" Visibility="{Binding FixVis}"
@@ -738,6 +745,8 @@ function ConvertTo-SecRow {
     $f | Add-Member -NotePropertyName StatusIcon  -NotePropertyValue ([string]$icon) -Force
     $f | Add-Member -NotePropertyName StatusBrush -NotePropertyValue (Get-Brush $brushHex) -Force
     $f | Add-Member -NotePropertyName FixVis -NotePropertyValue $(if ($f.Fixable -and $f.Status -ne 'Pass') { 'Visible' } else { 'Collapsed' }) -Force
+    $ref = if ($f.PSObject.Properties.Name -contains 'Frameworks') { Format-FrameworkReference -Reference $f.Frameworks } else { '' }
+    $f | Add-Member -NotePropertyName RefText -NotePropertyValue $ref -Force
     return $f
 }
 
@@ -1769,6 +1778,31 @@ function Write-SelfTestLine {
     catch { Write-CoreLog -Message ("SelfTest: stdout write failed: {0}" -f $_.Exception.Message) -Level WARN }
 }
 
+function Save-SelfTestPicture {
+    <# With W11SO_SELFTEST_PICTURES set to a folder, saves every page as a PNG.
+       The README uses them. They are taken on the build machine, so they show
+       nobody's PC. #>
+    $dir = [string]$env:W11SO_SELFTEST_PICTURES
+    if (-not $dir) { return }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $w = $script:UIRef.Window
+    $scale = 1.5
+    foreach ($page in @('Dashboard', 'Security', 'Debloat', 'Investigate', 'Startup', 'Restore')) {
+        $null = Show-Page $page
+        $w.UpdateLayout()
+        # Let the lists fill in before the picture is taken.
+        $w.Dispatcher.Invoke([action]{ }, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $root = [System.Windows.Media.VisualTreeHelper]::GetChild($w, 0)
+        $picture = New-Object System.Windows.Media.Imaging.RenderTargetBitmap ([int]($root.ActualWidth * $scale)), ([int]($root.ActualHeight * $scale)), (96 * $scale), (96 * $scale), ([System.Windows.Media.PixelFormats]::Pbgra32)
+        $picture.Render($root)
+        $png = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+        [void]$png.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($picture))
+        $file = [System.IO.File]::Create((Join-Path $dir ($page.ToLowerInvariant() + '.png')))
+        try { $png.Save($file) } finally { $file.Close() }
+    }
+    Write-SelfTestLine 'SELFTEST_PICTURES ok'
+}
+
 function Close-SelfTestWindow {
     $script:CloseTimer = New-Object System.Windows.Threading.DispatcherTimer
     $script:CloseTimer.Interval = [TimeSpan]::FromMilliseconds(400)
@@ -1999,6 +2033,7 @@ function Invoke-SelfTestStepTick {
         $script:SelfTestStepIndex++
         if ($script:SelfTestStepIndex -ge @($script:SelfTestSteps).Count) {
             $script:SelfTestStepTimer.Stop()
+            try { Save-SelfTestPicture } catch { Write-SelfTestLine ("SELFTEST_PICTURES failed: {0}" -f $_.Exception.Message) }
             if ($script:SelfTestStepFailed.Count -eq 0) { Write-SelfTestLine 'SELFTEST_STEPS ok'; Write-SelfTestLine $script:SelfTestLine }
             Close-SelfTestWindow
             return

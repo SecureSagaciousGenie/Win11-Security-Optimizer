@@ -29,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the signed record of where and from which commit the files were built.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -68,7 +71,7 @@ jobs:
           cat SHA256SUMS.txt
           listing=$(unzip -Z1 "$ZIP")
           for f in Start.bat LICENSE README.md THIRD-PARTY-NOTICES.md CHANGELOG.md SECURITY.md \
-                   src/Optimizer.ps1 src/SecurityCore.ps1 src/Scan.ps1 config/sysmon/sysmonconfig.xml; do
+                   src/CleanStart.ps1 src/Optimizer.ps1 src/SecurityCore.ps1 src/Scan.ps1 config/sysmon/sysmonconfig.xml; do
             if ! grep -qxF "Win11-Security-Optimizer-$LABEL/$f" <<< "$listing"; then echo "::error::$f is missing from the zip"; exit 1; fi
           done
           # Third-party programs are downloaded at runtime, never shipped.
@@ -87,6 +90,14 @@ jobs:
             dist/${{ steps.ver.outputs.zip }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Sign a record of this build
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/${{ steps.ver.outputs.zip }}
+            dist/SHA256SUMS.txt
 
       - name: Attach to the release
         if: github.ref_type == 'tag'

@@ -1,0 +1,53 @@
+# Publish a released version to the PowerShell Gallery. Run by hand with the tag.
+# It refuses anything but a published vN.N.N release and builds the package from
+# that tag. The API key is a secret of the powershell-gallery environment, so
+# only this job can read it, and only after the reviewer set there approves.
+# Author: Ahmad Shaukat
+name: Publish to the PowerShell Gallery
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag, for example v1.3.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: windows-latest
+    environment: powershell-gallery
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Not a release tag: $env:TAG" }
+          if ((gh release view $env:TAG --json isDraft --jq .isDraft) -ne 'false') { throw "$env:TAG is not a published release." }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Build the package and publish it
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:PSGALLERY_API_KEY) { throw 'The secret PSGALLERY_API_KEY is not set. See docs/RELEASING.md.' }
+          .\Build-Module.ps1
+          $m = Test-ModuleManifest -Path .\dist\Win11SecurityOptimizer\Win11SecurityOptimizer.psd1
+          if ("v$($m.Version)" -ne $env:TAG) { throw "The package is $($m.Version), the tag is $env:TAG." }
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
+          Publish-Module -Path .\dist\Win11SecurityOptimizer -NuGetApiKey $env:PSGALLERY_API_KEY
+          'Published {0} {1}' -f $m.Name, $m.Version

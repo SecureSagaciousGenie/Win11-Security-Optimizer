@@ -8,7 +8,7 @@ Only the latest release gets security fixes.
 
 | Version | Supported |
 |---|---|
-| 1.2.x | Yes |
+| 1.3.x | Yes |
 | older | No |
 
 ## Reporting a vulnerability
@@ -72,7 +72,7 @@ Each release has `SHA256SUMS.txt` next to the zip. Check the zip before you
 extract it:
 
 ```powershell
-(Get-FileHash .\Win11-Security-Optimizer-v1.2.0.zip -Algorithm SHA256).Hash
+(Get-FileHash .\Win11-Security-Optimizer-v1.3.0.zip -Algorithm SHA256).Hash
 Get-Content .\SHA256SUMS.txt
 ```
 

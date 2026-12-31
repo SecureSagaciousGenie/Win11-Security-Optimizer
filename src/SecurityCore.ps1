@@ -28,7 +28,7 @@ Set-StrictMode -Version 2.0
 # ----------------------------------------------------------------------------
 $script:Core = [ordered]@{
     Name          = 'Windows 11 Security Optimizer'
-    Version       = '1.2.0'
+    Version       = '1.3.0'
     StartTime     = Get-Date
     RootPath      = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
     DataPath      = $null
@@ -226,11 +226,15 @@ function Backup-RegValue {
         Kind=' Registry'; Path=$Path; Name=$Name; Type=$Type; Existed=$exists; Value=$current; Time=(Get-Date -Format o)
     })
 
+    # Text goes through PowerShell's own escaper, so nothing found in the
+    # registry can become code in the rollback script.
+    $qPath = ConvertTo-PsSingleQuoted $Path
+    $qName = ConvertTo-PsSingleQuoted $Name
     if ($exists) {
-        $val = if ($Type -in @('String','ExpandString')) { "'" + ([string]$current -replace "'","''") + "'" } else { $current }
-        $cmd = "if (-not (Test-Path '$Path')) { New-Item -Path '$Path' -Force | Out-Null }`r`nNew-ItemProperty -Path '$Path' -Name '$Name' -Value $val -PropertyType $Type -Force | Out-Null"
+        $val = if ($current -is [string]) { ConvertTo-PsSingleQuoted $current } else { $current }
+        $cmd = "if (-not (Test-Path $qPath)) { New-Item -Path $qPath -Force | Out-Null }`r`nNew-ItemProperty -Path $qPath -Name $qName -Value $val -PropertyType $Type -Force | Out-Null"
     } else {
-        $cmd = "if (Test-Path '$Path') { Remove-ItemProperty -Path '$Path' -Name '$Name' -ErrorAction SilentlyContinue }"
+        $cmd = "if (Test-Path $qPath) { Remove-ItemProperty -Path $qPath -Name $qName -ErrorAction SilentlyContinue }"
     }
     [void]$script:Core.Rollback.Add("# Restore $Path\$Name`r`n$cmd")
 }
@@ -536,6 +540,7 @@ function Invoke-SecurityScan {
     }
 
     foreach ($x in @(Invoke-ExtraSecurityCheck)) { [void]$findings.Add($x) }
+    Add-FrameworkReference -Findings $findings.ToArray()
 
     Write-CoreLog -Message ("Security scan complete: {0} findings." -f $findings.Count) -Level INFO
     return $findings.ToArray()
@@ -3230,7 +3235,7 @@ function Invoke-ExternalDfirScan {
 #  and a stray .ps1 dropped into the folder is never run. Build-Exe.ps1 inlines
 #  the same list in the same order and drops this block.
 # ----------------------------------------------------------------------------
-$script:FeatureFiles = @('Common.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Sysmon.ps1', 'Report.ps1', 'Evidence.ps1')
+$script:FeatureFiles = @('Common.ps1', 'Frameworks.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Logging.ps1', 'CisLevel.ps1', 'Sysmon.ps1', 'SelfCheck.ps1', 'Report.ps1', 'Evidence.ps1')
 foreach ($featureFile in $script:FeatureFiles) {
     . (Join-Path (Join-Path $PSScriptRoot 'features') $featureFile)
 }
