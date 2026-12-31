@@ -23,6 +23,10 @@ Report privately. Do not open a public issue for a vulnerability.
 3. Do not include real credentials, evidence packs or logs from production
    machines. They contain user names and file paths.
 
+If you cannot use GitHub, write to a contact listed in
+https://ahmadwhosecures.is-a.dev/.well-known/security.txt and ask for a private
+way to send the details.
+
 You should get an acknowledgement within 7 days. A fix or a mitigation plan
 follows within 30 days for high-impact issues. You will be credited in the
 changelog unless you ask not to be.
@@ -47,6 +51,20 @@ Out of scope:
 - Findings that need an attacker who is already an administrator.
 - Antivirus or EDR alerts on the DFIR tools; they are expected for this class
   of software.
+
+## Authorized use
+
+This is a defensive tool. Use it only on computers you own or are authorized to
+administer.
+
+- It works on the PC it runs on. It has no code to scan or control another
+  computer.
+- It contains no exploit code. Hayabusa and Chainsaw, downloaded only if you ask
+  for them, read event logs.
+- Scans only read. A change needs an administrator and a confirmation. The
+  README lists how to undo each fix.
+- It helps you apply and check settings. It does not certify that a system meets
+  NIST SP 800-171, CMMC, a CIS Benchmark or any other framework.
 
 ## Verifying a release
 

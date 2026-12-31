@@ -36,6 +36,40 @@ Describe 'Release' {
         $missing = @($ids | Where-Object { $script:Readme -notmatch ('\|\s*`{0}`\s*\|' -f [regex]::Escape($_)) })
         $missing | Should -BeNullOrEmpty
     }
+    It 'maps every fix in the framework mapping, once, and counts them right' {
+        $map = Read-RepoText 'docs\FRAMEWORK-MAPPING.md'
+        $fixes = ($map -split '(?m)^## ' | Where-Object { $_ -match '^Fixes' })
+        $rows = @([regex]::Matches($fixes, '(?m)^\| `(?<id>[^`]+)` \|.*\| (?<how>Same value|Same effect|Weaker|None)(?::[^|]*)? \| [^|]+ \|\r?$'))
+        $ids = @(Get-BuiltInFixId) + @($script:ExtraFixActions.Keys)
+        @($rows | ForEach-Object { $_.Groups['id'].Value } | Sort-Object) | Should -Be @($ids | Sort-Object)
+        $n = @{}
+        foreach ($r in $rows) { $n[$r.Groups['how'].Value]++ }
+        $line = '{0} fixes set the same value, {1} have the same effect, {2} are weaker and {3} have no CIS item.' -f $n['Same value'], $n['Same effect'], $n['Weaker'], $n['None']
+        $map.Contains($line) | Should -BeTrue -Because $line
+        foreach ($pair in @(@('Set the same value', 'Same value'), @('Same effect, set on the PC and not through policy', 'Same effect'), @('Weaker than CIS', 'Weaker'), @('No CIS item', 'None'))) {
+            $row = '| {0} | {1} |' -f $pair[0], $n[$pair[1]]
+            $script:Readme.Contains($row) | Should -BeTrue -Because $row
+        }
+    }
+    It 'claims no certification and says who may use the tool' {
+        (Read-RepoText 'SECURITY.md') | Should -Match '(?m)^## Authorized use'
+        $script:Readme | Should -Match 'does not check or certify compliance'
+        (Read-RepoText 'docs\FRAMEWORK-MAPPING.md') | Should -Match 'does not check or certify compliance'
+    }
+    It 'links the maintainer site and never the bare is-a.dev service in <file>' -ForEach @(
+        @{ file = 'README.md' }, @{ file = 'SECURITY.md' }
+    ) {
+        $t = Read-RepoText $file
+        $t | Should -Match 'https://ahmadwhosecures\.is-a\.dev/'
+        $t | Should -Not -Match 'https://is-a\.dev'
+    }
+    It 'pins every workflow action to a commit in <file>' -ForEach @(
+        @{ file = 'ci.yml' }, @{ file = 'integration.yml' }, @{ file = 'release.yml' }, @{ file = 'publish-release.yml' }
+    ) {
+        $y = Read-RepoText (Join-Path '.github\workflows' $file)
+        $uses = @([regex]::Matches($y, '(?m)uses:\s*(?<ref>\S+)') | ForEach-Object { $_.Groups['ref'].Value } | Where-Object { $_ -notlike './*' })
+        @($uses | Where-Object { $_ -notmatch '@[0-9a-f]{40}$' }) | Should -BeNullOrEmpty
+    }
     It 'has the licensing table rows' {
         $rows = @(
             '| Hayabusa, Chainsaw | GPL-3.0 | downloaded at runtime |',
@@ -61,12 +95,13 @@ Describe 'Release' {
     }
     It 'keeps em-dashes out of <file>' -ForEach @(
         @{ file = 'README.md' }, @{ file = 'CHANGELOG.md' }, @{ file = 'SECURITY.md' },
-        @{ file = 'THIRD-PARTY-NOTICES.md' }, @{ file = 'docs\REINSTALL.md' }
+        @{ file = 'THIRD-PARTY-NOTICES.md' }, @{ file = 'docs\REINSTALL.md' },
+        @{ file = 'docs\FRAMEWORK-MAPPING.md' }
     ) {
         (Read-RepoText $file).Contains([string][char]0x2014) | Should -BeFalse
     }
     It 'puts the author line in <file>' -ForEach @(
-        @{ file = 'CHANGELOG.md' }, @{ file = 'SECURITY.md' }, @{ file = '.github\workflows\release.yml' }, @{ file = '.github\workflows\publish-release.yml' }, @{ file = 'tests\Release.Tests.ps1' }
+        @{ file = 'CHANGELOG.md' }, @{ file = 'SECURITY.md' }, @{ file = 'docs\FRAMEWORK-MAPPING.md' }, @{ file = '.github\dependabot.yml' }, @{ file = '.github\workflows\release.yml' }, @{ file = '.github\workflows\publish-release.yml' }, @{ file = 'tests\Release.Tests.ps1' }
     ) {
         (Read-RepoText $file) | Should -Match 'Author: Ahmad Shaukat'
     }

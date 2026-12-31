@@ -1,0 +1,12 @@
+# Keeps the pinned workflow actions current. The tool itself has no packages.
+# Author: Ahmad Shaukat
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns:
+          - '*'

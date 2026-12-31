@@ -1,6 +1,9 @@
 # Windows 11 Security Optimizer
 
 [![CI](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/ci.yml/badge.svg)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/ci.yml)
+[![Integration](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/integration.yml/badge.svg)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/integration.yml)
+[![Latest release](https://img.shields.io/github/v/release/SecureSagaciousGenie/Win11-Security-Optimizer)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/SecureSagaciousGenie/Win11-Security-Optimizer)](LICENSE)
 
 Author: Ahmad Shaukat
 
@@ -89,7 +92,8 @@ Outbound traffic happens only for features you opt into:
 
 1. **Read-only by default.** Scans only read. Nothing changes until you confirm.
 2. **Restore point first.** Created before the first change in a session.
-3. **Backup before every change.** The previous value is saved to a JSON backup.
+3. **Backup before every registry change.** The previous value is saved to a
+   JSON backup.
 4. **Rollback script.** Each change adds its own undo step to `Rollback_*.ps1`.
 5. **Verify after apply.** Each fix is read back to confirm it took effect.
 6. **Idempotent.** A fix that is already in place changes nothing and adds no
@@ -183,6 +187,22 @@ not exist before.
 Other changes: **Debloat** removals are undone from the MS Store (see
 [docs/REINSTALL.md](docs/REINSTALL.md)). **Startup** toggles move or rename the
 entry and can be switched back on in the same tab.
+
+## Framework mapping
+
+[docs/FRAMEWORK-MAPPING.md](docs/FRAMEWORK-MAPPING.md) lists, for each fix, the
+NIST SP 800-171 requirement it supports (Rev 2 and Rev 3), the matching CIS
+Benchmark item and the closest MITRE D3FEND technique. It also says where the fix
+is weaker than CIS.
+
+| 27 fixes against the CIS Benchmarks | Fixes |
+|---|---|
+| Set the same value | 7 |
+| Same effect, set on the PC and not through policy | 11 |
+| Weaker than CIS | 6 |
+| No CIS item | 3 |
+
+The tool does not check or certify compliance with any framework.
 
 ---
 
@@ -347,7 +367,7 @@ src\SecurityCore.ps1         scan, harden, debloat, DFIR, downloads, rollback
 src\Scan.ps1                 headless scan
 src\features\                Autoruns, baseline, hardening, Sysmon, report, evidence
 config\sysmon\               bundled sysmon-modular config (MIT, pinned)
-docs\                        REINSTALL.md, DFIR-TOOLS.md
+docs\                        REINSTALL.md, DFIR-TOOLS.md, FRAMEWORK-MAPPING.md
 tests\                       Pester tests and fixtures
 .github\workflows\           CI, integration on a real Windows runner, release
 ```
@@ -386,7 +406,13 @@ every change backed up and reversible, plain-English explanations, tests first.
 
 ## Security
 
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md). Use the tool
+only on computers you own or are authorized to administer.
+
+## Maintainer
+
+Ahmad Shaukat, Principal Information Security Engineer.
+Site: https://ahmadwhosecures.is-a.dev/
 
 ## License
 

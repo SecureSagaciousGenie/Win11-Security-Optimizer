@@ -4,6 +4,20 @@ Author: Ahmad Shaukat
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `docs/FRAMEWORK-MAPPING.md` maps every fix to NIST SP 800-171 Rev 2 and Rev 3,
+  the CIS Benchmarks and MITRE D3FEND, and says where a fix is weaker than CIS.
+- `SECURITY.md` states authorized use and a second way to report privately.
+- Dependabot keeps the workflow actions current.
+
+### Changed
+- Workflow actions moved off Node.js 20 and are pinned to a commit.
+- The license names the maintainer.
+- The README says that the JSON backup covers registry changes. It said every
+  change; other changes are undone by the rollback script.
+
 ## [1.2.0] - 2026-10-12
 
 ### Security
