@@ -23,7 +23,7 @@ writes gets administrator rights on that PC.
 
 | Way in | What stops it | Where it is tested |
 |---|---|---|
-| A fake PowerShell module in the user's Documents folder | `CleanStart.ps1` runs before any command and leaves only the module folders of Windows | `tests/CleanStart.Tests.ps1`; the `clean-start` job plants a module on a real PC, with a control that does load it |
+| A fake PowerShell module in the user's Documents folder | `CleanStart.ps1` runs before any command and leaves only the module folders of Windows | `tests/CleanStart.Tests.ps1`; the `clean-start` job plants a module on a real Windows machine; version 1.2.0 loads it there, this one does not |
 | Changed variables for the system folders, search path or log path | The same file puts back what Windows itself reports; the log path is no longer read from a variable | the same |
 | A swapped rollback script, tool, log or result file | Everything an elevated run writes is in a folder only administrators can change. The owner of every file is checked at each start; a folder that fails is moved aside | `tests/SecurityCore.Tests.ps1`, `tests/CleanStart.Tests.ps1` |
 | A swapped file in the temp folder while something compiles | An elevated run has its own temp folder, created with its permissions in one step | the `clean-start` job |
@@ -31,7 +31,7 @@ writes gets administrator rights on that PC.
 | An archive entry that points outside its folder | Only the expected top-level file is extracted | `tests/UntrustedInput.Tests.ps1` |
 | A startup entry or registry value written to become code in the rollback script | Quoted with the escaper of PowerShell itself; line breaks removed from comments | `tests/UntrustedInput.Tests.ps1` |
 | The same trick aimed at the HTML report | Every value is encoded; the report has no script | `tests/Reporting.Tests.ps1` |
-| A fix that breaks the PC, or an undo step that leaves it weaker | Risk tiers, a restore point, the old value saved and a rollback script that puts it back | `tests/Undo.Tests.ps1`; the `hardening` job applies 30 fixes on a real PC, undoes them and compares the whole state |
+| A fix that breaks the PC, or an undo step that leaves it weaker | Risk tiers, a restore point, the old value saved and a rollback script that puts it back | `tests/Undo.Tests.ps1`; the `hardening` job applies 30 fixes at once on a real Windows machine, undoes them and compares the state before and after |
 | A release file changed after it was built | `SHA256SUMS.txt`, and from 1.3.0 a signed record of the build | `release.yml` |
 
 ## What it does not stop
