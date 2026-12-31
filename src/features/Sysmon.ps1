@@ -115,8 +115,8 @@ function Enable-SysmonLogging {
 
     if ($st.Feature -eq 'Enabled' -or $st.Feature -eq 'Disabled') {
         if ($st.Feature -eq 'Disabled') {
-            Enable-WindowsOptionalFeature -Online -FeatureName 'Sysmon' -All -NoRestart -ErrorAction Stop | Out-Null
             Add-RollbackCommand "Disable-WindowsOptionalFeature -Online -FeatureName 'Sysmon' -NoRestart | Out-Null" 'Turn the built-in Sysmon feature back off'
+            Enable-WindowsOptionalFeature -Online -FeatureName 'Sysmon' -All -NoRestart -ErrorAction Stop | Out-Null
             Add-ChangeRecord 'Enabled the built-in Windows Sysmon feature'
         }
         $exe = Find-BuiltInSysmonExe
@@ -139,22 +139,22 @@ function Enable-SysmonLogging {
         $installArgs = @('-accepteula', '-i', $cfg)
     }
 
-    $r = Invoke-NativeCommand -FilePath $exe -ArgumentList $installArgs
-    if ($r.ExitCode -ne 0) { throw ("Sysmon install failed with exit code {0}: {1}" -f $r.ExitCode, $r.Output) }
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpper()
     $qExe = ConvertTo-PsSingleQuoted $exe
     # The rollback re-checks the exe hash before running it elevated.
     Add-RollbackCommand ("if ((Get-FileHash -LiteralPath {0} -Algorithm SHA256).Hash -eq '{1}') {{ & {0} -u }} else {{ Write-Warning 'The Sysmon program changed since it was installed; not running it. Uninstall Sysmon manually.' }}" -f $qExe, $exeHash) 'Uninstall Sysmon'
+    $r = Invoke-NativeCommand -FilePath $exe -ArgumentList $installArgs
+    if ($r.ExitCode -ne 0) { throw ("Sysmon install failed with exit code {0}: {1}" -f $r.ExitCode, $r.Output) }
     Add-ChangeRecord ("Installed Sysmon ({0}) with the bundled sysmon-modular configuration" -f $exe)
 
     $oldMax = $null
     $log = Get-SysmonLogInfo
     if ($log) { $oldMax = [int64]$log.MaxBytes }
-    $w = Invoke-NativeCommand -FilePath 'wevtutil.exe' -ArgumentList @('sl', $script:SysmonLogName, ('/ms:{0}' -f $script:SysmonLogMaxBytes))
-    if ($w.ExitCode -ne 0) { throw ("Sysmon is installed, but its log size could not be set (wevtutil exit code {0}): {1}" -f $w.ExitCode, $w.Output) }
     if ($oldMax) {
         Add-RollbackCommand ("& wevtutil.exe sl '{0}' '/ms:{1}'" -f $script:SysmonLogName, $oldMax) 'Restore the Sysmon log size'
     }
+    $w = Invoke-NativeCommand -FilePath 'wevtutil.exe' -ArgumentList @('sl', $script:SysmonLogName, ('/ms:{0}' -f $script:SysmonLogMaxBytes))
+    if ($w.ExitCode -ne 0) { throw ("Sysmon was installed, but its log size could not be set (wevtutil exit code {0}): {1}" -f $w.ExitCode, $w.Output) }
     Add-ChangeRecord ("Set the Sysmon log maximum to {0} MB" -f ($script:SysmonLogMaxBytes / 1MB))
 }
 

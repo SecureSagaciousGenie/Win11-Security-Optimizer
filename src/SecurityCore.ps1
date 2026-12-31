@@ -28,11 +28,13 @@ Set-StrictMode -Version 2.0
 # ----------------------------------------------------------------------------
 $script:Core = [ordered]@{
     Name          = 'Windows 11 Security Optimizer'
-    Version       = '1.2.0'
+    Version       = '1.3.0'
     StartTime     = Get-Date
     RootPath      = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
     DataPath      = $null
     LogFile       = $null
+    LogDir        = $null
+    TempDir       = $null
     BackupDir     = $null
     RollbackFile  = $null
     BackupFile    = $null
@@ -56,69 +58,83 @@ $script:ExtraFixActions     = @{}
 $script:ExtraFixTests       = @{}
 
 function Initialize-Core {
-    <# Sets up the data/log folder. Safe to call repeatedly.
-       The session LOG file is shared across every runspace in this process so the
-       Restore & Logs tab sees ALL activity (background scans run in child
-       runspaces that each call Initialize-Core). We key it off an environment
-       variable - env vars are per-process, so all runspaces inherit the same
-       log path. Rollback/backup files remain per-call-timestamp.
+    <# Sets up the folders and the session log. Safe to call repeatedly.
 
-       SECURITY: the rollback script is meant to be run ELEVATED, so it must not
-       live anywhere a non-admin process could tamper with it before the user runs
-       it. When elevated, rollback + backup files are written under an ACL-locked
-       %ProgramData% tree (Administrators/SYSTEM write, Users read-only). Logs stay
-       in %LOCALAPPDATA% because they are only ever read, never executed.
+       SECURITY: elevated, everything this tool writes goes under an ACL-locked
+       %ProgramData% tree, because a program running as the same user can change
+       anything in that user's own folders. The rollback script is later run
+       elevated, the log is written to elevated, and hunt results are read back.
+       Without elevation the user's own folder is used; there is nothing to gain
+       from changing it then.
 
-       -ReadOnly is for background runspaces: it never creates, re-owns, locks or
-       quarantines anything under %ProgramData%. It reuses the secure backups
-       folder only when it already exists and is owned by Administrators/SYSTEM. #>
+       The session log is shared by every runspace in this process so the
+       Restore & Logs tab shows all activity. The path is kept in the .NET
+       application domain, which only this process can set. (Up to 1.2.0 it was
+       an environment variable, which any program of the user can set.)
+
+       -ReadOnly is for background runspaces and Scan.ps1: it never creates,
+       re-owns, locks or quarantines anything under %ProgramData%. It reuses the
+       protected folders only when they already exist and are owned by
+       Administrators/SYSTEM. #>
     param([string]$DataPath, [switch]$ReadOnly)
     if (-not $DataPath) {
         $DataPath = Join-Path $env:LOCALAPPDATA 'Win11SecurityOptimizer'
     }
     $script:Core.DataPath = $DataPath
-    foreach ($sub in @('', 'logs', 'backups')) {
-        $p = if ($sub) { Join-Path $DataPath $sub } else { $DataPath }
-        if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
-    }
-    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-    # Shared session log: reuse the one already chosen for this process if present.
-    if ($env:W11SO_SESSION_LOG) {
-        $script:Core.LogFile = $env:W11SO_SESSION_LOG
-    } else {
-        $script:Core.LogFile = Join-Path $DataPath ("logs\session_{0}.log" -f $stamp)
-        $env:W11SO_SESSION_LOG = $script:Core.LogFile
-    }
-    # Rollback/backup go to the admin-locked ProgramData tree when elevated.
-    # The rollback script is run ELEVATED, so it must not sit anywhere a non-admin
-    # process could tamper with it. The WHOLE base folder gets the same ownership
-    # gate + quarantine-and-recreate as the tools folder (a standard user who
-    # pre-creates C:\ProgramData\Win11SecurityOptimizer, or its backups subfolder,
-    # keeps ownership and could swap in a malicious Rollback_*.ps1). If securing
-    # fails while elevated we DO fall back to %LOCALAPPDATA% so the app still works,
-    # but we record a warning for the UI instead of failing silently.
-    $backupDir = Join-Path $DataPath 'backups'
     $script:Core.SecureSetupWarning = $null
-    if ($ReadOnly) {
-        if (Test-IsAdmin) {
-            $secureBackups = Join-Path $env:ProgramData 'Win11SecurityOptimizer\backups'
-            if ((Test-Path -LiteralPath $secureBackups -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $secureBackups)) {
-                $backupDir = $secureBackups
-            }
-        }
-    } elseif (Test-IsAdmin) {
+    $elevated = Test-IsAdmin
+    $base = $null
+    if ($elevated -and $ReadOnly) {
+        $candidate = Join-Path $env:ProgramData 'Win11SecurityOptimizer'
+        $backups = Join-Path $candidate 'backups'
+        if ((Test-Path -LiteralPath $backups -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $backups)) { $base = $candidate }
+    } elseif ($elevated) {
         $script:Core.SecureSetupNotice = $null
         try {
-            $secureBase = Initialize-SecureBase    # verifies ownership, recreates if planted, locks ACL
-            $secureBackups = Join-Path $secureBase 'backups'
-            if (-not (Test-Path $secureBackups)) { New-Item -ItemType Directory -Path $secureBackups -Force | Out-Null }
-            Set-TreeOwnerToAdministrators -Path $secureBackups   # our own folder -> Administrators-owned so the gate stays green
-            $backupDir = $secureBackups
+            # Verifies ownership of the whole tree, recreates it if it was
+            # planted and locks the ACL. If that fails we fall back to the user's
+            # folder so the app still works, and record a warning for the UI.
+            $base = Initialize-SecureBase
+            Set-TreeOwnerToAdministrators -Path (Join-Path $base 'backups')
         } catch {
+            $base = $null
             $script:Core.SecureSetupWarning = ("Could not secure the system data folder C:\ProgramData\Win11SecurityOptimizer ({0}). Rollback and backup files for this session will be written to your user profile (%LOCALAPPDATA%) instead, where another program running as you could modify them before you run the rollback. Re-run as administrator, or check who owns that folder in File Explorer (Properties > Security > Advanced > Owner)." -f $_.Exception.Message)
-            Write-CoreLog -Message $script:Core.SecureSetupWarning -Level WARN
         }
+        try { Initialize-SecureTemp } catch { Write-CoreLog -Message ("Could not prepare a protected temp folder: {0}" -f $_.Exception.Message) -Level WARN }
     }
+
+    $shared = [string][System.AppDomain]::CurrentDomain.GetData('W11SO.SessionLog')
+    $backupDir = $null; $logDir = $null
+    if ($base) {
+        $backupDir = Join-Path $base 'backups'
+        $candidate = Join-Path $base 'logs'
+        # Scan.ps1 is read-only and has no session log yet, so it logs to the
+        # user's folder and leaves %ProgramData% alone.
+        if ($ReadOnly -and -not $shared) { $candidate = '' }
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $candidate)) { $logDir = $candidate }
+    }
+    if (-not $backupDir -or -not $logDir) {
+        foreach ($sub in @('', 'logs', 'backups')) {
+            $p = if ($sub) { Join-Path $DataPath $sub } else { $DataPath }
+            # A link here would send elevated writes to a place of someone
+            # else's choosing. Rename the link, never follow it.
+            if ($elevated -and -not (Test-PlainFolder $p)) { [void](Move-TreeToQuarantine -Path $p) }
+            if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+        }
+        if (-not $backupDir) { $backupDir = Join-Path $DataPath 'backups' }
+        if (-not $logDir) { $logDir = Join-Path $DataPath 'logs' }
+    }
+    $script:Core.LogDir = $logDir
+
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    if ($shared) {
+        $script:Core.LogFile = $shared
+    } else {
+        $script:Core.LogFile = Join-Path $logDir ("session_{0}.log" -f $stamp)
+        [System.AppDomain]::CurrentDomain.SetData('W11SO.SessionLog', $script:Core.LogFile)
+    }
+    if ($script:Core.SecureSetupWarning) { Write-CoreLog -Message $script:Core.SecureSetupWarning -Level WARN }
+
     $script:Core.BackupDir    = $backupDir
     $script:Core.RollbackFile = Join-Path $backupDir ("Rollback_{0}.ps1" -f $stamp)
     $script:Core.BackupFile   = Join-Path $backupDir ("Backup_{0}.json"  -f $stamp)
@@ -133,7 +149,11 @@ function Write-CoreLog {
     )
     $line = ('{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message)
     if ($script:Core.LogFile) {
-        try { Add-Content -Path $script:Core.LogFile -Value $line -Encoding UTF8 } catch { }
+        try {
+            # Creating the file goes through Write-SecureFile so Administrators own it.
+            if (Test-Path -LiteralPath $script:Core.LogFile) { Add-Content -LiteralPath $script:Core.LogFile -Value $line -Encoding UTF8 }
+            else { Write-SecureFile -Path $script:Core.LogFile -Value $line }
+        } catch { }
     }
     # Also surface to a UI callback if one is registered.
     if ($script:Core.Contains('LogCallback') -and $script:Core.LogCallback) {
@@ -190,6 +210,29 @@ function Get-RegValue {
     } catch { return $null }
 }
 
+function Get-RegValueKind {
+    <# 'DWord', 'String' and so on, or '' when it cannot be read. #>
+    param([string]$Path, [string]$Name)
+    try { return [string](Get-Item -LiteralPath $Path -ErrorAction Stop).GetValueKind($Name) } catch { return '' }
+}
+
+function Get-MissingRegKey {
+    <# The key and those of its parents that do not exist, deepest first. #>
+    param([string]$Path)
+    $out = @(); $k = $Path
+    while ($k -match '^[A-Za-z]+:\\[^\\]+' -and -not (Test-Path -LiteralPath $k)) { $out += $k; $k = $k.Substring(0, $k.LastIndexOf('\')) }
+    return $out
+}
+
+function ConvertTo-PsLiteral {
+    <# A registry value as PowerShell source that yields the same value. #>
+    param($Value)
+    if ($Value -is [byte[]]) { return ('([byte[]]@({0}))' -f ($Value -join ',')) }
+    if ($Value -is [array]) { return ('@({0})' -f (@($Value | ForEach-Object { ConvertTo-PsSingleQuoted ([string]$_) }) -join ',')) }
+    if ($Value -is [int] -or $Value -is [long]) { return [string]$Value }
+    return (ConvertTo-PsSingleQuoted ([string]$Value))
+}
+
 function Backup-RegValue {
     param([string]$Path, [string]$Name, [string]$Type = 'DWord')
     $exists = $false; $current = $null
@@ -201,22 +244,35 @@ function Backup-RegValue {
             }
         }
     } catch { }
+    # Put back the type it had too, not the type the tool is about to write.
+    $kind = if ($exists) { Get-RegValueKind -Path $Path -Name $Name } else { '' }
+    if ($kind -in @('String', 'ExpandString', 'MultiString', 'Binary', 'DWord', 'QWord')) { $Type = $kind }
 
     [void]$script:Core.Backups.Add([pscustomobject]@{
-        Kind=' Registry'; Path=$Path; Name=$Name; Type=$Type; Existed=$exists; Value=$current; Time=(Get-Date -Format o)
+        Kind='Registry'; Path=$Path; Name=$Name; Type=$Type; Existed=$exists; Value=$current; Time=(Get-Date -Format o)
     })
 
+    # Text goes through PowerShell's own escaper, so nothing found in the
+    # registry can become code in the rollback script.
+    $qPath = ConvertTo-PsSingleQuoted $Path
+    $qName = ConvertTo-PsSingleQuoted $Name
     if ($exists) {
-        $val = if ($Type -in @('String','ExpandString')) { "'" + ([string]$current -replace "'","''") + "'" } else { $current }
-        $cmd = "if (-not (Test-Path '$Path')) { New-Item -Path '$Path' -Force | Out-Null }`r`nNew-ItemProperty -Path '$Path' -Name '$Name' -Value $val -PropertyType $Type -Force | Out-Null"
+        $val = ConvertTo-PsLiteral $current
+        $cmd = "if (-not (Test-Path $qPath)) { New-Item -Path $qPath -Force | Out-Null }`r`nNew-ItemProperty -Path $qPath -Name $qName -Value $val -PropertyType $Type -Force | Out-Null"
     } else {
-        $cmd = "if (Test-Path '$Path') { Remove-ItemProperty -Path '$Path' -Name '$Name' -ErrorAction SilentlyContinue }"
+        $cmd = "if (Test-Path $qPath) { if ((Get-Item -Path $qPath).GetValueNames() -contains $qName) { Remove-ItemProperty -Path $qPath -Name $qName } }"
+        # Keys this fix has to create go again too, as long as nothing else moved in.
+        $new = @(Get-MissingRegKey -Path $Path | ForEach-Object { ConvertTo-PsSingleQuoted $_ })
+        if ($new.Count -gt 0) { $cmd += "`r`nforeach (`$k in $($new -join ', ')) { if (Test-Path -LiteralPath `$k) { `$i = Get-Item -LiteralPath `$k; if (`$i.ValueCount -eq 0 -and `$i.SubKeyCount -eq 0) { Remove-Item -LiteralPath `$k } } }" }
     }
-    [void]$script:Core.Rollback.Add("# Restore $Path\$Name`r`n$cmd")
+    Add-RollbackCommand $cmd "Restore $Path\$Name"
 }
 
 function Set-RegValueTracked {
     param([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord')
+    # Already there: no change and no undo step.
+    $now = Get-RegValue -Path $Path -Name $Name
+    if ($null -ne $now -and [string]$now -eq [string]$Value -and (Get-RegValueKind -Path $Path -Name $Name) -in @('', $Type)) { return }
     Backup-RegValue -Path $Path -Name $Name -Type $Type
     if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
     New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
@@ -224,11 +280,41 @@ function Set-RegValueTracked {
 }
 
 function Add-RollbackCommand {
+    <# Call it BEFORE the change. The step is on disk when this returns, so a
+       change never exists without it. If it cannot be written, this throws and
+       the setting stays as it is. #>
     param([string]$Command, [string]$Comment = '')
     # Control characters are stripped from the comment so a crafted value name
     # containing CR/LF cannot break out of the comment onto a live code line.
     $block = if ($Comment) { "# $(ConvertTo-SafeComment $Comment)`r`n$Command" } else { $Command }
     [void]$script:Core.Rollback.Add($block)
+    try { Save-RollbackArtifacts -Quiet } catch { $script:Core.Rollback.RemoveAt($script:Core.Rollback.Count - 1); throw }
+}
+
+function Undo-PartialChange {
+    <# A fix that stopped halfway is put back at once, newest step first. Steps
+       that worked leave the rollback script; one that did not stays in it.
+       Returns the number that stayed. #>
+    param([Parameter(Mandatory)][int]$From, [Parameter(Mandatory)][int]$ChangesFrom)
+    $steps = @($script:Core.Rollback.GetRange($From, $script:Core.Rollback.Count - $From).ToArray())
+    $left = @()
+    for ($i = $steps.Count - 1; $i -ge 0; $i--) {
+        $last = if ($Error.Count) { $Error[0] } else { $null }
+        try {
+            & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'`r`n" + $steps[$i])) | Out-Null
+            # Many steps keep quiet about errors, so look for one.
+            if ($Error.Count -and -not [object]::ReferenceEquals($Error[0], $last)) { throw $Error[0] }
+            if ($steps[$i] -match '\.exe' -and $LASTEXITCODE) { throw ('exit code {0}' -f $LASTEXITCODE) }
+        } catch {
+            Write-CoreLog -Message ("An undo step failed and stays in the rollback script: {0}" -f $_.Exception.Message) -Level ERROR
+            $left = @($steps[$i]) + $left
+        }
+    }
+    $script:Core.Rollback.RemoveRange($From, $steps.Count)
+    foreach ($s in $left) { [void]$script:Core.Rollback.Add($s) }
+    if ($left.Count -eq 0 -and $script:Core.Changes.Count -gt $ChangesFrom) { $script:Core.Changes.RemoveRange($ChangesFrom, $script:Core.Changes.Count - $ChangesFrom) }
+    try { Save-RollbackArtifacts -Quiet } catch { Write-CoreLog -Message ("The rollback script could not be written: {0}" -f $_.Exception.Message) -Level ERROR }
+    return $left.Count
 }
 
 function Add-ChangeRecord {
@@ -238,7 +324,12 @@ function Add-ChangeRecord {
 }
 
 function Save-RollbackArtifacts {
-    if ($script:Core.Rollback.Count -eq 0) { return }
+    param([switch]$Quiet)
+    if ($script:Core.Rollback.Count -eq 0) {
+        # Nothing to undo any more, so an earlier script must not stay behind.
+        if (Test-Path -LiteralPath $script:Core.RollbackFile) { Remove-Item -LiteralPath $script:Core.RollbackFile -Force }
+        return
+    }
     $header = @"
 <#
     AUTO-GENERATED ROLLBACK SCRIPT
@@ -248,8 +339,10 @@ function Save-RollbackArtifacts {
 
     HOW TO USE:
       1. Open an elevated PowerShell (Run as administrator).
-      2. Run:  powershell -ExecutionPolicy Bypass -File "$($script:Core.RollbackFile)"
+      2. Run:  powershell -NoProfile -ExecutionPolicy Bypass -File "$($script:Core.RollbackFile)"
 #>
+# Load Windows' own modules only, never a copy from a user folder.
+`$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
 Write-Host 'Rolling back Windows 11 Security Optimizer changes...' -ForegroundColor Cyan
 
 "@
@@ -261,7 +354,7 @@ Write-Host 'Rolling back Windows 11 Security Optimizer changes...' -ForegroundCo
     } catch {
         Write-CoreLog -Message ("Backup file {0} could not be written: {1}" -f $script:Core.BackupFile, $_.Exception.Message) -Level WARN
     }
-    Write-CoreLog -Message ("Rollback script written: {0}" -f $script:Core.RollbackFile) -Level OK
+    if (-not $Quiet) { Write-CoreLog -Message ("Rollback script written: {0}" -f $script:Core.RollbackFile) -Level OK }
 }
 
 function New-SystemRestorePointOnce {
@@ -270,11 +363,22 @@ function New-SystemRestorePointOnce {
     if ($script:Core.RestorePointMade) { return $true }
     if (-not (Test-IsAdmin)) { Write-CoreLog -Message 'Restore point skipped (not elevated).' -Level WARN; return $false }
     try {
-        Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction SilentlyContinue
         $srKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
-        if (-not (Test-Path $srKey)) { New-Item -Path $srKey -Force -ErrorAction SilentlyContinue | Out-Null }
+        $wasOn = ((Get-RegValue -Path $srKey -Name 'RPSessionInterval') -eq 1)
+        Enable-ComputerRestore -Drive ($env:SystemDrive + '\') -ErrorAction SilentlyContinue
+        if (-not $wasOn -and (Get-RegValue -Path $srKey -Name 'RPSessionInterval') -eq 1) { Add-ChangeRecord ('Turned System Protection on for {0}, so restore points can be made. It stays on.' -f $env:SystemDrive) }
+        # Windows allows one restore point a day. Lift that for this one, then put
+        # the setting back.
+        $every = Get-RegValue -Path $srKey -Name 'SystemRestorePointCreationFrequency'
+        $made = -not (Test-Path $srKey)
+        if ($made) { New-Item -Path $srKey -Force -ErrorAction SilentlyContinue | Out-Null }
         New-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -Value 0 -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null
-        Checkpoint-Computer -Description $Description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop
+        try { Checkpoint-Computer -Description $Description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop }
+        finally {
+            if ($null -eq $every) { Remove-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -ErrorAction SilentlyContinue }
+            else { New-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -Value $every -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null }
+            if ($made) { $i = Get-Item -LiteralPath $srKey -ErrorAction SilentlyContinue; if ($i -and $i.ValueCount -eq 0 -and $i.SubKeyCount -eq 0) { Remove-Item -LiteralPath $srKey -ErrorAction SilentlyContinue } }
+        }
         $script:Core.RestorePointMade = $true
         Write-CoreLog -Message 'System Restore point created.' -Level OK
         return $true
@@ -329,9 +433,11 @@ function Invoke-SecurityScan {
             -Status $(if($cloud){'Pass'}else{'Fail'}) -Observed $(if($cloud){'Enabled'}else{'Disabled'}) -Expected 'Enabled' `
             -Detail 'Catches brand-new threats via Microsoft cloud.' -Advice 'Enable cloud protection (MAPS).' -RiskTier 'Safe' -Fixable (-not $cloud))
 
-        $pua = $false; try { $pua = ((Get-MpPreference).PUAProtection -ne 0) } catch { }
+        # 2 only writes to the log, so it does not count as on.
+        $puaMode = 0; try { $puaMode = [int](Get-MpPreference).PUAProtection } catch { }
+        $pua = ($puaMode -eq 1)
         & $add (New-Finding -Id 'DEF-PUA' -Category 'Microsoft Defender' -Name 'Potentially Unwanted App protection' -Severity 'Medium' `
-            -Status $(if($pua){'Pass'}else{'Fail'}) -Observed $(if($pua){'Enabled'}else{'Disabled'}) -Expected 'Enabled' `
+            -Status $(if($pua){'Pass'}else{'Fail'}) -Observed $(if($pua){'Enabled'}elseif($puaMode -eq 2){'Audit only'}else{'Disabled'}) -Expected 'Enabled' `
             -Detail 'Blocks adware/bundleware.' -Advice 'Enable PUA protection.' -RiskTier 'Safe' -Fixable (-not $pua))
 
         $tamper = $false; try { $tamper = [bool]$mp.IsTamperProtected } catch { }
@@ -345,21 +451,14 @@ function Invoke-SecurityScan {
             -Status $sigStatus -Observed $(if($age -ne $null){"$age day(s) old"}else{'Unknown'}) -Expected 'Updated within 3 days' `
             -Detail 'Old signatures miss recent threats.' -Advice 'Update Defender signatures.' -RiskTier 'Safe' -Fixable ($age -ne $null -and $age -gt 3))
 
-        # ASR: count rules actually set to BLOCK (action 1). A GUID present but set
-        # to Disabled(0)/Audit(2)/Warn(6) does NOT count as protecting you.
-        $asrBlock = 0; $asrOther = 0
-        try {
-            $p = Get-MpPreference
-            $ids = @($p.AttackSurfaceReductionRules_Ids)
-            $acts = @($p.AttackSurfaceReductionRules_Actions)
-            for ($i=0; $i -lt $ids.Count; $i++) {
-                if ($i -lt $acts.Count -and [int]$acts[$i] -eq 1) { $asrBlock++ } else { $asrOther++ }
-            }
-        } catch { }
-        $asrObs = if ($asrBlock -gt 0 -or $asrOther -gt 0) { "$asrBlock in Block, $asrOther in Audit/Warn/Off" } else { 'none configured' }
+        # ASR: only the standard rules set to BLOCK count. A rule that is off, in
+        # audit or in warn mode does not protect, and neither do three other rules.
+        $rules = @{}; try { $rules = Get-AsrRuleState } catch { }
+        $missing = @(Get-MissingAsrRule -Current $rules -Wanted $script:AsrBaseRules)
+        $asrOk = ($missing.Count -eq 0)
         & $add (New-Finding -Id 'DEF-ASR' -Category 'Microsoft Defender' -Name 'Attack Surface Reduction rules' -Severity 'Medium' `
-            -Status $(if($asrBlock -ge 3){'Pass'}else{'Warning'}) -Observed $asrObs -Expected 'Key rules in Block mode' `
-            -Detail 'ASR rules block common exploit behaviors (e.g. Office spawning executables, LSASS credential theft). Only rules set to Block actually protect you.' -Advice 'Enable the baseline ASR rules in Block mode.' -RiskTier 'Elevated' -Fixable ($asrBlock -lt 3))
+            -Status $(if($asrOk){'Pass'}else{'Warning'}) -Observed ("{0} of {1} standard rules block" -f ($script:AsrBaseRules.Count - $missing.Count), $script:AsrBaseRules.Count) -Expected 'All eight block' `
+            -Detail 'ASR rules block common exploit behaviors (e.g. Office spawning executables, LSASS credential theft). Only rules set to Block actually protect you.' -Advice 'Enable the baseline ASR rules in Block mode.' -RiskTier 'Elevated' -Fixable (-not $asrOk))
     } else {
         & $add (New-Finding -Id 'DEF-000' -Category 'Microsoft Defender' -Name 'Defender availability' -Severity 'Info' `
             -Status 'Info' -Observed 'Not queryable' -Expected 'Present' -Detail 'A third-party AV may be active.' -Advice 'Verify your AV is up to date.' -RiskTier 'AuditOnly')
@@ -409,7 +508,7 @@ function Invoke-SecurityScan {
     try { $smb1 = (Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop).State } catch { }
     $smb1srv = Get-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -Name 'SMB1'
     if ($smb1 -ne $null) {
-        $smb1on = ($smb1 -eq 'Enabled')
+        $smb1on = ([string]$smb1 -in @('Enabled', 'EnablePending'))
         & $add (New-Finding -Id 'SMB1' -Category 'Legacy Protocols' -Name 'SMBv1 protocol' -Severity 'High' `
             -Status $(if($smb1on){'Fail'}else{'Pass'}) -Observed ("Feature: {0}" -f $smb1) -Expected 'Disabled' `
             -Detail 'SMBv1 enabled WannaCry/EternalBlue.' -Advice 'Disable SMBv1 unless a legacy NAS needs it.' -RiskTier 'Elevated' -Fixable $smb1on)
@@ -514,6 +613,7 @@ function Invoke-SecurityScan {
     }
 
     foreach ($x in @(Invoke-ExtraSecurityCheck)) { [void]$findings.Add($x) }
+    Add-FrameworkReference -Findings $findings.ToArray()
 
     Write-CoreLog -Message ("Security scan complete: {0} findings." -f $findings.Count) -Level INFO
     return $findings.ToArray()
@@ -554,79 +654,77 @@ function Get-SecurityScore {
 # ============================================================================
 #  SECURITY HARDENING  (state-changing; each fix is tracked + reversible)
 # ============================================================================
+# The standard ASR rules: MS's own standard set plus the Office and script rules.
+# The PSExec/WMI rule (D1E49AAC) is left out on purpose: MS documents it as
+# incompatible with Configuration Manager.
+$script:AsrBaseRules = [ordered]@{
+    'BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550' = 'Enabled'    # programs from e-mail and webmail
+    'D4F940AB-401B-4EFC-AADC-AD5F3C50688A' = 'Enabled'    # Office starting other programs
+    '3B576869-A4EC-4529-8536-B80A7769E899' = 'Enabled'    # Office writing programs to disk
+    '5BEB7EFE-FD9A-4556-801D-275E5FFC04CC' = 'Enabled'    # obfuscated scripts
+    '92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B' = 'Enabled'    # Win32 calls from Office macros
+    '9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2' = 'Enabled'    # stealing credentials from LSASS
+    '56A863A9-875E-4185-98A7-B882C64B5CE5' = 'Enabled'    # vulnerable signed drivers
+    'E6DB77E5-3DF2-4CF1-B95A-636979351E5B' = 'Enabled'    # persistence through WMI
+}
+
+function Enable-FirewallProfileTracked {
+    param([Parameter(Mandatory)][ValidateSet('Domain', 'Private', 'Public')][string]$Name)
+    $was = [string](Get-NetFirewallProfile -Profile $Name -ErrorAction Stop).Enabled
+    if ($was -eq 'True') { return }
+    $back = if ($was -eq 'NotConfigured') { 'NotConfigured' } else { 'False' }
+    Add-RollbackCommand ("Set-NetFirewallProfile -Profile {0} -Enabled {1}" -f $Name, $back) ("Turn the {0} firewall off again, as it was" -f $Name)
+    Set-NetFirewallProfile -Profile $Name -Enabled True -ErrorAction Stop
+    Add-ChangeRecord ("Enabled {0} firewall" -f $Name)
+}
+
 function Get-SecurityFixAction {
+    <# The block that applies one fix. Each looks at the setting first and writes
+       an undo step that puts back what was there, never a guess. #>
     param([string]$Id)
     switch ($Id) {
-        'DEF-RTP'   { return { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; Add-RollbackCommand 'Set-MpPreference -DisableRealtimeMonitoring $true' 'Revert real-time protection'; Add-ChangeRecord 'Enabled Defender real-time protection' } }
-        'DEF-CLOUD' { return { $prev=$null; try { $prev=(Get-MpPreference).SubmitSamplesConsent } catch {}; Set-MpPreference -MAPSReporting Advanced -ErrorAction Stop; Set-MpPreference -SubmitSamplesConsent SendSafeSamples -ErrorAction SilentlyContinue; Add-RollbackCommand ("Set-MpPreference -MAPSReporting Disabled -ErrorAction SilentlyContinue; Set-MpPreference -SubmitSamplesConsent " + $(if($prev -ne $null){$prev}else{'AlwaysPrompt'}) + " -ErrorAction SilentlyContinue") 'Revert cloud protection + sample submission'; Add-ChangeRecord 'Enabled cloud-delivered protection and set SubmitSamplesConsent=SendSafeSamples (auto-sends files Defender deems safe to Microsoft)' } }
-        'DEF-PUA'   { return { Set-MpPreference -PUAProtection Enabled -ErrorAction Stop; Add-RollbackCommand 'Set-MpPreference -PUAProtection Disabled' 'Revert PUA'; Add-ChangeRecord 'Enabled PUA protection' } }
+        'DEF-RTP'   { return {
+                        $off = [bool](Get-MpPreference -ErrorAction Stop).DisableRealtimeMonitoring
+                        if ($off) { Add-RollbackCommand 'Set-MpPreference -DisableRealtimeMonitoring $true' 'Turn real-time protection off again, as it was' }
+                        Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                        # Defender takes a few seconds to start watching. Without the wait
+                        # the check that follows reports a fix that worked as failed.
+                        for ($i = 0; $i -lt 30 -and -not [bool](Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep -Milliseconds 500 }
+                        Add-ChangeRecord 'Enabled Defender real-time protection' } }
+        'DEF-CLOUD' { return {
+                        $was = Get-MpPreference -ErrorAction Stop
+                        $maps = [int]$was.MAPSReporting; $send = [int]$was.SubmitSamplesConsent
+                        Add-RollbackCommand ("Set-MpPreference -MAPSReporting {0} -ErrorAction SilentlyContinue`r`nSet-MpPreference -SubmitSamplesConsent {1} -ErrorAction SilentlyContinue" -f $maps, $send) 'Restore cloud protection and sample submission'
+                        Set-MpPreference -MAPSReporting Advanced -ErrorAction Stop
+                        Set-MpPreference -SubmitSamplesConsent SendSafeSamples -ErrorAction SilentlyContinue
+                        Add-ChangeRecord 'Enabled cloud-delivered protection and set SubmitSamplesConsent=SendSafeSamples (auto-sends files Defender deems safe to Microsoft)' } }
+        'DEF-PUA'   { return {
+                        $was = [int](Get-MpPreference -ErrorAction Stop).PUAProtection
+                        Add-RollbackCommand ("Set-MpPreference -PUAProtection {0}" -f $was) 'Restore PUA protection'
+                        Set-MpPreference -PUAProtection Enabled -ErrorAction Stop
+                        Add-ChangeRecord 'Enabled PUA protection' } }
         'DEF-SIG'   { return { Update-MpSignature -ErrorAction Stop; Add-ChangeRecord 'Updated Defender signatures' } }
         'DEF-ASR'   { return {
-                        # MERGE our baseline rules into whatever ASR rules the user
-                        # already has - DO NOT replace. Set-MpPreference with the full
-                        # list would wipe any pre-existing ASR rule the user/their org
-                        # configured; Add-MpPreference adds/updates only our own.
-                        #
-                        # Rule selection: the PSExec/WMI rule (D1E49AAC) is deliberately
-                        # EXCLUDED - Microsoft documents it as incompatible with
-                        # Configuration Manager and it is not in MS's standard set. In
-                        # its place we enable two rules from MS's standard protection
-                        # set: block abuse of exploited vulnerable signed drivers
-                        # (56A863A9) and block persistence via WMI event subscription
-                        # (E6DB77E5). Includes the LSASS credential-theft rule (9E6C4E1F).
-                        $rules=@(
-                          'BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550',  # executable content from email/webmail
-                          'D4F940AB-401B-4EFC-AADC-AD5F3C50688A',  # Office child processes
-                          '3B576869-A4EC-4529-8536-B80A7769E899',  # Office executable content
-                          '5BEB7EFE-FD9A-4556-801D-275E5FFC04CC',  # obfuscated scripts
-                          '92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B',  # Win32 API from Office macros
-                          '9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2',  # block credential theft from LSASS
-                          '56A863A9-875E-4185-98A7-B882C64B5CE5',  # block abuse of exploited vulnerable signed drivers
-                          'E6DB77E5-3DF2-4CF1-B95A-636979351E5B'   # block persistence through WMI event subscription
-                        ) | Select-Object -Unique
-
-                        # Back up the user's PRIOR ASR state so rollback can restore it
-                        # exactly (not just blindly disable our seven rules).
-                        $prevIds=@(); $prevActs=@()
-                        try { $pp=Get-MpPreference; $prevIds=@($pp.AttackSurfaceReductionRules_Ids | ForEach-Object { "$_" }); $prevActs=@($pp.AttackSurfaceReductionRules_Actions | ForEach-Object { [int]$_ }) } catch { }
-
-                        # Apply by MERGE. Add-MpPreference adds/updates each rule to
-                        # Block without touching the rest of the list.
-                        foreach ($r in $rules) {
-                            Add-MpPreference -AttackSurfaceReductionRules_Ids $r -AttackSurfaceReductionRules_Actions Enabled -ErrorAction Stop
-                        }
-
-                        # Build a rollback that restores the PRIOR list: remove the rules
-                        # we added that were not present before, then re-assert every
-                        # prior rule's prior action verbatim. GUIDs/ints only -> safe to
-                        # embed (they cannot contain quotes). ASR action ints are mapped
-                        # back to their names so Add-MpPreference binds reliably
-                        # (0=Disabled,1=Enabled/Block,2=AuditMode,6=Warn).
-                        $actName = @{ 0='Disabled'; 1='Enabled'; 2='AuditMode'; 6='Warn' }
-                        $prevSet = @{}; for ($i=0; $i -lt $prevIds.Count; $i++) { $prevSet[$prevIds[$i].ToUpper()] = $true }
-                        $rb = New-Object System.Collections.Generic.List[string]
-                        foreach ($r in $rules) {
-                            if (-not $prevSet.ContainsKey($r.ToUpper())) {
-                                $rb.Add("Remove-MpPreference -AttackSurfaceReductionRules_Ids '$r' -ErrorAction SilentlyContinue")
-                            }
-                        }
-                        for ($i=0; $i -lt $prevIds.Count; $i++) {
-                            if ($i -lt $prevActs.Count) {
-                                $an = if ($actName.ContainsKey($prevActs[$i])) { $actName[$prevActs[$i]] } else { 'Enabled' }
-                                $rb.Add("Add-MpPreference -AttackSurfaceReductionRules_Ids '$($prevIds[$i])' -AttackSurfaceReductionRules_Actions $an -ErrorAction SilentlyContinue")
-                            }
-                        }
-                        if ($rb.Count -eq 0) { $rb.Add('# ASR: no rules existed before and none needed removing - nothing to roll back.') }
-                        Add-RollbackCommand ($rb -join "`r`n") 'Restore ASR rules to their state before this tool ran'
-                        Add-ChangeRecord 'Enabled baseline ASR rules in Block mode by merge (incl. LSASS, vulnerable-driver and WMI-persistence rules); prior ASR state backed up for rollback' } }
-        'FW-Domain'  { return { Set-NetFirewallProfile -Profile Domain  -Enabled True -ErrorAction Stop; Add-RollbackCommand 'Set-NetFirewallProfile -Profile Domain -Enabled False' 'Revert Domain FW'; Add-ChangeRecord 'Enabled Domain firewall' } }
-        'FW-Private' { return { Set-NetFirewallProfile -Profile Private -Enabled True -ErrorAction Stop; Add-RollbackCommand 'Set-NetFirewallProfile -Profile Private -Enabled False' 'Revert Private FW'; Add-ChangeRecord 'Enabled Private firewall' } }
-        'FW-Public'  { return { Set-NetFirewallProfile -Profile Public  -Enabled True -ErrorAction Stop; Add-RollbackCommand 'Set-NetFirewallProfile -Profile Public -Enabled False' 'Revert Public FW'; Add-ChangeRecord 'Enabled Public firewall' } }
+                        # Merged into the rules the user or their organisation already
+                        # has. Set-MpPreference would replace the whole list.
+                        $missing = @(Get-MissingAsrRule -Current (Get-AsrRuleState) -Wanted $script:AsrBaseRules)
+                        if ($missing.Count -eq 0) { return }
+                        $rules = [ordered]@{}; foreach ($r in $missing) { $rules[$r] = $script:AsrBaseRules[$r] }
+                        Add-AsrRuleTracked -Rule $rules
+                        Add-ChangeRecord ("Set {0} standard ASR rule(s) to Block; every other rule stays as it was" -f $missing.Count) } }
+        'FW-Domain'  { return { Enable-FirewallProfileTracked -Name Domain } }
+        'FW-Private' { return { Enable-FirewallProfileTracked -Name Private } }
+        'FW-Public'  { return { Enable-FirewallProfileTracked -Name Public } }
         'SS-EXPLORER'{ return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Value 'Warn' -Type String } }
         'UAC-ENABLE' { return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLUA' -Value 1 -Type DWord } }
         'UAC-CONSENT'{ return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'ConsentPromptBehaviorAdmin' -Value 5 -Type DWord } }
         'UAC-SECUREDESK'{ return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'PromptOnSecureDesktop' -Value 1 -Type DWord } }
-        'SMB1'       { return { Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null; Add-RollbackCommand 'Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart' 'Re-enable SMBv1'; Add-ChangeRecord 'Disabled SMBv1 (restart may be needed)' } }
+        'SMB1'       { return {
+                        $state = [string](Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop).State
+                        if ($state -notin @('Enabled', 'EnablePending')) { return }
+                        Add-RollbackCommand 'Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart' 'Turn SMBv1 on again, as it was'
+                        Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null
+                        Add-ChangeRecord 'Disabled SMBv1 (restart may be needed)' } }
         'LLMNR'      { return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -Name 'EnableMulticast' -Value 0 -Type DWord } }
         'AUTORUN'    { return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name 'NoDriveTypeAutoRun' -Value 255 -Type DWord } }
         'ACCT-GUEST' { return {
@@ -635,11 +733,15 @@ function Get-SecurityFixAction {
                         $sid = [string]$g.SID.Value
                         if ($sid -notmatch '^S-1-5-21-\d+-\d+-\d+-501$') { throw ("Unexpected Guest SID '{0}'." -f (ConvertTo-SafeComment $sid)) }
                         if (-not $g.Enabled) { return }
-                        Disable-LocalUser -SID $sid -ErrorAction Stop
                         # The SID matched the strict pattern above, so it is safe to embed.
                         Add-RollbackCommand ("Enable-LocalUser -SID '{0}'" -f $sid) 'Re-enable Guest'
+                        Disable-LocalUser -SID $sid -ErrorAction Stop
                         Add-ChangeRecord 'Disabled Guest account' } }
-        'WU-SVC'     { return { Set-Service -Name wuauserv -StartupType Manual -ErrorAction Stop; Add-RollbackCommand 'Set-Service -Name wuauserv -StartupType Disabled' 'Revert WU service'; Add-ChangeRecord 'Set Windows Update to Manual' } }
+        'WU-SVC'     { return {
+                        if ([string](Get-Service -Name wuauserv -ErrorAction Stop).StartType -ne 'Disabled') { return }
+                        Add-RollbackCommand 'Set-Service -Name wuauserv -StartupType Disabled' 'Disable the Windows Update service again, as it was'
+                        Set-Service -Name wuauserv -StartupType Manual -ErrorAction Stop
+                        Add-ChangeRecord 'Set Windows Update to Manual' } }
         'HVCI'       { return { Set-RegValueTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name 'Enabled' -Value 1 -Type DWord } }
         'RDP-ENABLED'{ return { Set-RegValueTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 1 -Type DWord } }
         'RDP-NLA'    { return { Set-RegValueTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name 'UserAuthentication' -Value 1 -Type DWord } }
@@ -655,7 +757,14 @@ function Invoke-SecurityFix {
     param([Parameter(Mandatory)][string]$Id)
     $action = Get-SecurityFixAction -Id $Id
     if (-not $action) { return [pscustomobject]@{ Success=$false; Message="No fix available for $Id"; Verified=$false } }
+    $from = $script:Core.Rollback.Count; $changesFrom = $script:Core.Changes.Count
     try {
+        # In place already: change nothing and write no undo step. An undo step for
+        # a change that was not made could leave the PC weaker than it was.
+        if ((Test-IsAdmin) -and (Test-SecurityFixApplied -Id $Id)) {
+            Write-CoreLog -Message ("Security fix {0} is already in place." -f $Id) -Level INFO
+            return [pscustomobject]@{ Success=$true; Message='Already in place.'; Verified=$true }
+        }
         Assert-SafeToChange
         & $action
         Save-RollbackArtifacts
@@ -663,8 +772,13 @@ function Invoke-SecurityFix {
         Write-CoreLog -Message ("Applied security fix {0} (verified={1})" -f $Id, $verified) -Level OK
         return [pscustomobject]@{ Success=$true; Message="Applied."; Verified=$verified }
     } catch {
-        Write-CoreLog -Message ("Security fix {0} failed: {1}" -f $Id, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message; Verified=$false }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Security fix {0} failed: {1}" -f $Id, $why) -Level ERROR
+        if ($script:Core.Rollback.Count -gt $from) {
+            $why = $why.Trim(); if ($why -notmatch '[.!?]$') { $why += '.' }
+            $why += $(if ((Undo-PartialChange -From $from -ChangesFrom $changesFrom) -eq 0) { ' Nothing was changed.' } else { ' Part of it could not be put back; the rollback script will.' })
+        }
+        return [pscustomobject]@{ Success=$false; Message=$why; Verified=$false }
     }
 }
 
@@ -674,26 +788,20 @@ function Test-SecurityFixApplied {
         switch ($Id) {
             'DEF-RTP'    { return ([bool](Get-MpComputerStatus).RealTimeProtectionEnabled) }
             'DEF-CLOUD'  { return ((Get-MpPreference).MAPSReporting -ne 0) }
-            'DEF-PUA'    { return ((Get-MpPreference).PUAProtection -ne 0) }
+            'DEF-PUA'    { return ([int](Get-MpPreference).PUAProtection -eq 1) }
+            'DEF-SIG'    { return ([int](Get-MpComputerStatus).AntispywareSignatureAge -le 3) }
             'FW-Domain'  { return [bool](Get-NetFirewallProfile -Profile Domain).Enabled }
             'FW-Private' { return [bool](Get-NetFirewallProfile -Profile Private).Enabled }
             'FW-Public'  { return [bool](Get-NetFirewallProfile -Profile Public).Enabled }
             'SS-EXPLORER'{ return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' 'SmartScreenEnabled') -in @('Warn','RequireAdmin','On','Prompt')) }
             'UAC-ENABLE' { return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA') -eq 1) }
-            'UAC-CONSENT'{ return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'ConsentPromptBehaviorAdmin') -ge 2) }
+            'UAC-CONSENT'{ return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'ConsentPromptBehaviorAdmin') -ge 1) }
             'UAC-SECUREDESK'{ return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'PromptOnSecureDesktop') -eq 1) }
             'LLMNR'      { return ((Get-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' 'EnableMulticast') -eq 0) }
             'AUTORUN'    { return ((Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'NoDriveTypeAutoRun') -eq 255) }
             'ACCT-GUEST' { $g = Get-GuestAccount; if (-not $g) { return $true }; return (-not [bool]$g.Enabled) }
             'WU-SVC'     { return ((Get-Service wuauserv).StartType -ne 'Disabled') }
-            'DEF-ASR'    {
-                try {
-                    $p = Get-MpPreference
-                    $ids = @($p.AttackSurfaceReductionRules_Ids); $acts = @($p.AttackSurfaceReductionRules_Actions)
-                    $block = 0; for ($i=0; $i -lt $ids.Count; $i++) { if ($i -lt $acts.Count -and [int]$acts[$i] -eq 1) { $block++ } }
-                    return ($block -ge 3)
-                } catch { return $false }
-            }
+            'DEF-ASR'    { return (@(Get-MissingAsrRule -Current (Get-AsrRuleState) -Wanted $script:AsrBaseRules).Count -eq 0) }
             'HVCI'       {
                 # The registry key only expresses INTENT. Real enforcement is in
                 # Win32_DeviceGuard.SecurityServicesRunning (2 = HVCI running).
@@ -708,7 +816,7 @@ function Test-SecurityFixApplied {
             }
             'RDP-ENABLED'{ return ((Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections') -eq 1) }
             'RDP-NLA'    { return ((Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' 'UserAuthentication') -eq 1) }
-            'SMB1'       { try { return ((Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol).State -ne 'Enabled') } catch { return $true } }
+            'SMB1'       { return ([string](Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop).State -notin @('Enabled', 'EnablePending')) }
             default      {
                 if ($script:ExtraFixTests.ContainsKey($Id)) { return [bool](& $script:ExtraFixTests[$Id]) }
                 return $true
@@ -839,15 +947,18 @@ function Remove-DebloatApp {
     }
     $label = if ($FriendlyName) { $FriendlyName } else { $AppxName }
     $removedAny = $false
-    $familyNames = @()
+    $from = $script:Core.Rollback.Count
     try {
         $pkgs = @(Get-AppxPackage -Name $AppxName -ErrorAction SilentlyContinue) | Where-Object {
             # second guard: skip any protected package caught by a broad wildcard
             $n = $_.Name
             -not ($protected | Where-Object { $n -like "$_*" })
         }
+        $fam = (@($pkgs | ForEach-Object { $_.PackageFamilyName }) | Select-Object -Unique) -join ', '
+        if (@($pkgs).Count -gt 0) {
+            Add-RollbackCommand -Command "# To reinstall '$label', open Microsoft Store and search for it, or run (if the package is still staged):`r`n# Get-AppxPackage -AllUsers -Name '$AppxName' | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register ""`$(`$_.InstallLocation)\AppXManifest.xml"" }" -Comment "Reinstall note for $label (families: $fam)"
+        }
         foreach ($pkg in $pkgs) {
-            $familyNames += $pkg.PackageFamilyName
             Remove-AppxPackage -Package $pkg.PackageFullName -ErrorAction Stop
             $removedAny = $true
         }
@@ -860,8 +971,6 @@ function Remove-DebloatApp {
         } catch { }
 
         if ($removedAny) {
-            $fam = ($familyNames | Select-Object -Unique) -join ', '
-            Add-RollbackCommand -Command "# To reinstall '$label', open Microsoft Store and search for it, or run (if the package is still staged):`r`n# Get-AppxPackage -AllUsers -Name '$AppxName' | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register ""$($_.InstallLocation)\AppXManifest.xml"" }" -Comment "Reinstall note for $label (families: $fam)"
             Add-ChangeRecord -Description ("Removed app '{0}' ({1})" -f $label, $fam)
             Save-RollbackArtifacts
             return [pscustomobject]@{ Success=$true; Message=("Removed {0}." -f $label) }
@@ -869,8 +978,10 @@ function Remove-DebloatApp {
             return [pscustomobject]@{ Success=$false; Message=("{0} was not installed." -f $label) }
         }
     } catch {
-        Write-CoreLog -Message ("Remove app '{0}' failed: {1}" -f $label, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Remove app '{0}' failed: {1}" -f $label, $why) -Level ERROR
+        if (-not $removedAny -and $script:Core.Rollback.Count -gt $from) { $script:Core.Rollback.RemoveRange($from, $script:Core.Rollback.Count - $from); Save-RollbackArtifacts -Quiet }
+        return [pscustomobject]@{ Success=$false; Message=$why }
     }
 }
 
@@ -1062,6 +1173,7 @@ function Set-StartupItemState {
         [string]$Command,
         [string]$ValueType = 'String'   # preserve REG_EXPAND_SZ when applicable
     )
+    $from = $script:Core.Rollback.Count; $changesFrom = $script:Core.Changes.Count
     try {
         Assert-SafeToChange
         $qLoc  = ConvertTo-PsSingleQuoted $Location
@@ -1073,23 +1185,22 @@ function Set-StartupItemState {
             if ($Enable) {
                 # move back from disabled store
                 $v = Get-RegValue -Path $disabledPath -Name $Name
-                if ($v -ne $null) {
-                    if (-not (Test-Path $Location)) { New-Item -Path $Location -Force | Out-Null }
-                    New-ItemProperty -Path $Location -Name $Name -Value $v -PropertyType $propType -Force | Out-Null
-                    Remove-ItemProperty -Path $disabledPath -Name $Name -ErrorAction SilentlyContinue
-                }
-                Add-ChangeRecord "Re-enabled startup entry '$Name'"
+                if ($null -eq $v) { throw ("'{0}' is not in the list of switched-off entries any more." -f $Name) }
                 $qVal = ConvertTo-PsSingleQuoted ([string]$v)
                 Add-RollbackCommand ("if (-not (Test-Path $qDis)) { New-Item -Path $qDis -Force | Out-Null }`r`nNew-ItemProperty -Path $qDis -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qLoc -Name $qName -ErrorAction SilentlyContinue") "Re-disable startup '$Name'"
+                if (-not (Test-Path $Location)) { New-Item -Path $Location -Force | Out-Null }
+                New-ItemProperty -Path $Location -Name $Name -Value $v -PropertyType $propType -Force | Out-Null
+                Remove-ItemProperty -Path $disabledPath -Name $Name -ErrorAction SilentlyContinue
+                Add-ChangeRecord "Re-enabled startup entry '$Name'"
             } else {
                 $cur = Get-RegValue -Path $Location -Name $Name
                 if ($cur -eq $null -and $Command) { $cur = $Command }
+                $qVal = ConvertTo-PsSingleQuoted ([string]$cur)
+                Add-RollbackCommand ("if (-not (Test-Path $qLoc)) { New-Item -Path $qLoc -Force | Out-Null }`r`nNew-ItemProperty -Path $qLoc -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qDis -Name $qName -ErrorAction SilentlyContinue") "Re-enable startup '$Name'"
                 if (-not (Test-Path $disabledPath)) { New-Item -Path $disabledPath -Force | Out-Null }
                 New-ItemProperty -Path $disabledPath -Name $Name -Value $cur -PropertyType $propType -Force | Out-Null
                 Remove-ItemProperty -Path $Location -Name $Name -ErrorAction SilentlyContinue
                 Add-ChangeRecord "Disabled startup entry '$Name'"
-                $qVal = ConvertTo-PsSingleQuoted ([string]$cur)
-                Add-RollbackCommand ("if (-not (Test-Path $qLoc)) { New-Item -Path $qLoc -Force | Out-Null }`r`nNew-ItemProperty -Path $qLoc -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qDis -Name $qName -ErrorAction SilentlyContinue") "Re-enable startup '$Name'"
             }
         } else {
             # StartupFolder
@@ -1100,20 +1211,22 @@ function Set-StartupItemState {
             $qLnkName = ConvertTo-PsSingleQuoted ($Name + '.lnk')
             $qDisName = ConvertTo-PsSingleQuoted ($Name + '.lnk.disabled')
             if ($Enable) {
+                Add-RollbackCommand ("Rename-Item -Path $qLnk -NewName $qDisName -Force -ErrorAction SilentlyContinue") "Re-disable '$Name'"
                 if (Test-Path $dis) { Rename-Item -Path $dis -NewName ($Name + '.lnk') -Force }
                 Add-ChangeRecord "Re-enabled startup shortcut '$Name'"
-                Add-RollbackCommand ("Rename-Item -Path $qLnk -NewName $qDisName -Force -ErrorAction SilentlyContinue") "Re-disable '$Name'"
             } else {
+                Add-RollbackCommand ("Rename-Item -Path $qDisLnk -NewName $qLnkName -Force -ErrorAction SilentlyContinue") "Re-enable '$Name'"
                 if (Test-Path $lnk) { Rename-Item -Path $lnk -NewName ($Name + '.lnk.disabled') -Force }
                 Add-ChangeRecord "Disabled startup shortcut '$Name'"
-                Add-RollbackCommand ("Rename-Item -Path $qDisLnk -NewName $qLnkName -Force -ErrorAction SilentlyContinue") "Re-enable '$Name'"
             }
         }
         Save-RollbackArtifacts
         return [pscustomobject]@{ Success=$true; Message=$(if($Enable){'Enabled.'}else{'Disabled.'}) }
     } catch {
-        Write-CoreLog -Message ("Set-StartupItemState '{0}' failed: {1}" -f $Name, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Set-StartupItemState '{0}' failed: {1}" -f $Name, $why) -Level ERROR
+        if ($script:Core.Rollback.Count -gt $from) { [void](Undo-PartialChange -From $from -ChangesFrom $changesFrom) }
+        return [pscustomobject]@{ Success=$false; Message=$why }
     }
 }
 
@@ -2331,13 +2444,14 @@ function Initialize-SecureBase {
     if (-not (Test-Path $base)) { New-Item -ItemType Directory -Path $base -Force | Out-Null }
     Set-ToolsFolderAcl -Path $base
     if (-not (Test-FolderOwnedBySystemOrAdmins $base)) { throw 'The system data folder could not be secured (ownership check failed after locking).' }
-    # Recreate backups at once so this session's rollback path stays valid even
+    # Recreate backups and logs at once so this session's paths stay valid even
     # when the base is quarantined mid-session (for example from Pro Tools).
     $backups = Join-Path $base 'backups'
     if (-not (Test-Path -LiteralPath $backups)) {
         New-Item -ItemType Directory -Path $backups -Force | Out-Null
         Set-ItemOwnerAdministrators -Path $backups
     }
+    Initialize-SecureLogFolder -Path (Join-Path $base 'logs')
     return $base
 }
 
@@ -2397,6 +2511,83 @@ function Set-ToolsFolderAcl {
     } catch {
         Write-CoreLog -Message ("Could not lock tools folder ACL: {0}" -f $_.Exception.Message) -Level WARN
     }
+}
+
+function Test-PlainFolder {
+    <# False when the path is a junction or symlink. A path that does not exist
+       yet counts as plain. #>
+    param([Parameter(Mandatory)][string]$Path)
+    try { $attributes = [System.IO.File]::GetAttributes($Path) }
+    catch [System.IO.FileNotFoundException] { return $true }
+    catch [System.IO.DirectoryNotFoundException] { return $true }
+    return (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)
+}
+
+function New-PrivateFolderAcl {
+    <# Administrators and SYSTEM full control, nobody else, nothing inherited.
+       The owner of a file can normally rewrite its permissions, and files an
+       elevated admin creates are owned by that user, so OWNER RIGHTS is limited
+       to reading them. -Reader adds one account that may read. #>
+    param([System.Security.Principal.SecurityIdentifier]$Reader)
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $none = [System.Security.AccessControl.PropagationFlags]::None
+    $grants = @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-3-4', 'ReadPermissions'))
+    if ($Reader) { $grants += , @($Reader.Value, 'ReadAndExecute') }
+    foreach ($g in $grants) {
+        $sid = New-Object System.Security.Principal.SecurityIdentifier $g[0]
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, $g[1], $inherit, $none, 'Allow')))
+    }
+    $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    return $acl
+}
+
+function Initialize-SecureLogFolder {
+    <# Elevated only: the logs folder under the secure base. Session logs and
+       hunt results name users, files and command lines, so other accounts on
+       the PC cannot read them. The person running the tool can. #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    Set-Acl -LiteralPath $Path -AclObject (New-PrivateFolderAcl -Reader $me)
+}
+
+function Initialize-SecureTemp {
+    <# Elevated only: a temp folder for this process that nothing without
+       administrator rights can open. Add-Type compiles in the temp folder and
+       loads the result, so in the user's own temp folder another program could
+       swap it. Removed by Remove-SecureTemp when the window closes. #>
+    if ($script:Core.TempDir) { return }
+    $prefix = Join-Path $env:ProgramData 'Win11SecurityOptimizer-temp-'
+    # Folders left by a session that crashed. Only ones we own: a normal user
+    # can create a folder with this name but cannot make Administrators own it.
+    foreach ($old in @(Get-ChildItem -Path ($prefix + '*') -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($old.LastWriteTime -lt (Get-Date).AddDays(-1) -and (Test-PlainFolder $old.FullName) -and (Test-FolderOwnedBySystemOrAdmins $old.FullName)) {
+            Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $path = $prefix + [guid]::NewGuid().ToString('N')
+    # Created with its permissions in one step, so there is no moment when it is open.
+    [void][System.IO.Directory]::CreateDirectory($path, (New-PrivateFolderAcl))
+    $script:Core.TempDir = $path
+    $env:TEMP = $path
+    $env:TMP = $path
+}
+
+function Remove-SecureTemp {
+    if (-not $script:Core.TempDir) { return }
+    Remove-Item -LiteralPath $script:Core.TempDir -Recurse -Force -ErrorAction SilentlyContinue
+    $script:Core.TempDir = $null
+}
+
+function Protect-ToolOutput {
+    <# Hand a results file written by an external tool to Administrators, so the
+       ownership check on the next start stays green. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $base = (Join-Path $env:ProgramData 'Win11SecurityOptimizer') + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $Path.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { Set-ItemOwnerAdministrators -Path $Path }
 }
 
 function Set-TreeOwnerToAdministrators {
@@ -2814,7 +3005,7 @@ function Invoke-HayabusaScan {
     param([Parameter(Mandatory)][string]$ExePath, [string]$MinLevel = 'medium', [scriptblock]$Progress)
     $report = { param($m) if ($Progress) { try { & $Progress $m } catch { } }; Write-CoreLog -Message $m -Level INFO }
     $toolDir = Split-Path $ExePath -Parent
-    $outCsv  = Join-Path $script:Core.DataPath ("logs\hayabusa_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $outCsv  = Join-Path $script:Core.LogDir ("hayabusa_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     # dfir-timeline over the LIVE local logs (-l). -w disables the interactive
     # wizard, -C overwrites, -m sets the minimum rule level, -p standard profile,
     # -K no color, -Q quiet errors. (Subcommand/flags verified against v4.x.)
@@ -2824,7 +3015,7 @@ function Invoke-HayabusaScan {
     try {
         Push-Location $toolDir
         $run = Invoke-NativeCommand -FilePath $ExePath -ArgumentList $hArgs
-    } finally { Pop-Location }
+    } finally { Pop-Location; Protect-ToolOutput -Path $outCsv }
     Write-CoreLog -Message ("Hayabusa finished (exit {0}). Output: {1}" -f $run.ExitCode, $outCsv) -Level INFO
     return [pscustomobject]@{ OutputPath=$outCsv; StdOut=[string]$run.Output; ExitCode=$run.ExitCode; Kind='HayabusaCsv' }
 }
@@ -2855,7 +3046,7 @@ function Invoke-ChainsawScan {
     )
     $report = { param($m) if ($Progress) { try { & $Progress $m } catch { } }; Write-CoreLog -Message $m -Level INFO }
     $toolDir = Split-Path $ExePath -Parent
-    $outJson = Join-Path $script:Core.DataPath ("logs\chainsaw_{0}.json" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $outJson = Join-Path $script:Core.LogDir ("chainsaw_{0}.json" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     $logDir  = Join-Path $env:SystemRoot 'System32\winevt\Logs'
 
     # Locate the sigma rules / detection rules / mapping that ship in the +rules bundle.
@@ -2882,7 +3073,7 @@ function Invoke-ChainsawScan {
     try {
         Push-Location $toolDir
         $run = Invoke-NativeCommand -FilePath $ExePath -ArgumentList $csArgs
-    } finally { Pop-Location }
+    } finally { Pop-Location; Protect-ToolOutput -Path $outJson }
     Write-CoreLog -Message ("Chainsaw finished (exit {0}). Output: {1}" -f $run.ExitCode, $outJson) -Level INFO
     if (-not (Test-Path -LiteralPath $outJson)) {
         $tail = [string]$run.Output
@@ -3130,7 +3321,7 @@ function Invoke-ExternalDfirScan {
 #  and a stray .ps1 dropped into the folder is never run. Build-Exe.ps1 inlines
 #  the same list in the same order and drops this block.
 # ----------------------------------------------------------------------------
-$script:FeatureFiles = @('Common.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Sysmon.ps1', 'Report.ps1', 'Evidence.ps1')
+$script:FeatureFiles = @('Common.ps1', 'Frameworks.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Logging.ps1', 'CisLevel.ps1', 'Sysmon.ps1', 'SelfCheck.ps1', 'Report.ps1', 'Evidence.ps1')
 foreach ($featureFile in $script:FeatureFiles) {
     . (Join-Path (Join-Path $PSScriptRoot 'features') $featureFile)
 }

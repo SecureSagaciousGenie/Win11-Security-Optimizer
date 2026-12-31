@@ -22,8 +22,9 @@ function Read-RegistryValue {
        when the key cannot be read, so "unreadable" never looks like "absent". #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Name)
     if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Exists = $false; Value = $null } }
+    # A key that exists but holds no values comes back as $null.
     $item = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop
-    if ($item.PSObject.Properties.Name -contains $Name) { return [pscustomobject]@{ Exists = $true; Value = $item.$Name } }
+    if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) { return [pscustomobject]@{ Exists = $true; Value = $item.$Name } }
     return [pscustomobject]@{ Exists = $false; Value = $null }
 }
 
@@ -131,8 +132,8 @@ function Get-PsV2Finding {
 function Invoke-PsV2Fix {
     $state = Get-PsV2State
     if ($state -eq 'Absent' -or $state -like 'Disabled*') { return }
-    Disable-WindowsOptionalFeature -Online -FeatureName $script:PsV2Feature -NoRestart -ErrorAction Stop | Out-Null
     Add-RollbackCommand ("Enable-WindowsOptionalFeature -Online -FeatureName '{0}' -All -NoRestart | Out-Null" -f $script:PsV2Feature) 'Re-enable Windows PowerShell 2.0'
+    Disable-WindowsOptionalFeature -Online -FeatureName $script:PsV2Feature -NoRestart -ErrorAction Stop | Out-Null
     Add-ChangeRecord 'Disabled the Windows PowerShell 2.0 feature (restart may be needed)'
 }
 function Test-PsV2Applied {
@@ -212,16 +213,28 @@ function Get-SmbSignFinding {
         -Detail 'Without signing, an attacker on the network can relay your sign-in to another machine and act as you (NTLM relay).' `
         -Advice $(if ($ok) { '' } else { 'Require SMB signing for both directions. Some old NAS boxes and printers that cannot sign will stop working.' }) -RiskTier 'Elevated' -Fixable (-not $ok)
 }
+function Get-SmbSignUndo {
+    <# The undo step for one side. While the value is missing Windows uses its own
+       default, which newer versions make stricter, so a value that was not there
+       must not stay behind as "not required". Call it before the change. #>
+    param([Parameter(Mandatory)][ValidateSet('Server', 'Client')][string]$Side)
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\{0}\Parameters' -f $(if ($Side -eq 'Server') { 'LanmanServer' } else { 'LanmanWorkstation' })
+    $step = 'Set-Smb{0}Configuration -RequireSecuritySignature $false -Force' -f $Side
+    if ($null -eq (Get-RegValue -Path $key -Name 'RequireSecuritySignature')) { $step += "`r`nRemove-ItemProperty -Path '$key' -Name 'RequireSecuritySignature' -ErrorAction SilentlyContinue" }
+    return $step
+}
 function Invoke-SmbSignFix {
     $st = Get-SmbSigningState
     if (-not $st.Server) {
+        $undo = Get-SmbSignUndo -Side Server
+        Add-RollbackCommand $undo 'Restore SMB server signing to not required'
         Set-SmbServerConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
-        Add-RollbackCommand 'Set-SmbServerConfiguration -RequireSecuritySignature $false -Force' 'Restore SMB server signing to not required'
         Add-ChangeRecord 'Required SMB signing on the SMB server'
     }
     if (-not $st.Client) {
+        $undo = Get-SmbSignUndo -Side Client
+        Add-RollbackCommand $undo 'Restore SMB client signing to not required'
         Set-SmbClientConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
-        Add-RollbackCommand 'Set-SmbClientConfiguration -RequireSecuritySignature $false -Force' 'Restore SMB client signing to not required'
         Add-ChangeRecord 'Required SMB signing on the SMB client'
     }
 }

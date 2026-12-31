@@ -1,0 +1,24 @@
+# Author: Ahmad Shaukat
+name: False alarm
+description: A card flags something that is harmless
+labels: [false positive]
+body:
+  - type: input
+    id: card
+    attributes:
+      label: Title of the card
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What is it really?
+      description: Name the program and its maker. Remove user names and paths.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tool version
+    validations:
+      required: true

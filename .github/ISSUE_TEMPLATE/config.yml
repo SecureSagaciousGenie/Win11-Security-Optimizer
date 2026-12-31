@@ -1,0 +1,6 @@
+# Author: Ahmad Shaukat
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/security/advisories/new
+    about: Privately. Please do not open a public issue for it.

@@ -1,6 +1,9 @@
 # Windows 11 Security Optimizer
 
 [![CI](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/ci.yml/badge.svg)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/ci.yml)
+[![Integration](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/integration.yml/badge.svg)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/actions/workflows/integration.yml)
+[![Latest release](https://img.shields.io/github/v/release/SecureSagaciousGenie/Win11-Security-Optimizer)](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/SecureSagaciousGenie/Win11-Security-Optimizer)](LICENSE)
 
 Author: Ahmad Shaukat
 
@@ -15,6 +18,21 @@ with Windows.
 
 ---
 
+## Screenshots
+
+![Dashboard with the score, what to fix first and the results by NIST SP 800-171 requirement](docs/screenshots/dashboard.png)
+
+| Every check with its NIST and CIS numbers | What was found, what to do and the evidence |
+|---|---|
+| ![Security page with a Fix button per check](docs/screenshots/security.png) | ![Investigate page with a Chainsaw result](docs/screenshots/investigate.png) |
+| **One HTML report, grouped by requirement** | **Apps you can remove, and what stops working** |
+| ![HTML report by NIST SP 800-171 requirement](docs/screenshots/report.png) | ![Debloat page](docs/screenshots/debloat.png) |
+
+The tests take these pictures on a build machine, so no real PC is shown. A new
+Windows server scores badly here; that is the machine, not the tool.
+
+---
+
 ## Features
 
 **Harden**
@@ -22,9 +40,12 @@ with Windows.
   Secure Boot, TPM, BitLocker and more. Each finding has a risk tier and a fix.
 - Credential-theft hardening: LSA protection, WDigest, PowerShell 2.0, NetBIOS
   and mDNS name resolution, SMB signing, Credential Guard and patch age.
+- Evidence logging: the audit policy, command lines, PowerShell scripts and log
+  sizes an investigation needs, most of them off on a new PC.
 - Opt-in continuous logging with Sysmon: enables the built-in Windows feature or
   installs MS Sysmon with a bundled, pinned sysmon-modular config.
-- Every fix is backed up, verified after it runs and safe to apply twice.
+- Shows the NIST SP 800-171, CIS and D3FEND numbers each check supports.
+- Every fix is read back after it runs, is safe to apply twice and can be undone.
 
 **Investigate**
 - Plain-English compromise checks: hidden or extra admins, backdoor accounts,
@@ -42,7 +63,8 @@ with Windows.
 - One self-contained HTML report, safe to open anywhere.
 - Evidence pack: event logs, processes with hashes and signers, TCP connections,
   a snapshot and the findings, zipped with a SHA-256 manifest.
-- Headless scan for scripts and RMM tools, with exit codes.
+- Headless scan for scripts and RMM tools, with exit codes, JSON and HTML.
+- Results grouped by NIST SP 800-171 requirement, for your own records.
 
 **Clean up**
 - Debloat with an impact level, a one-line risk note and a reinstall route per
@@ -56,7 +78,10 @@ with Windows.
 1. Download the latest release zip and `SHA256SUMS.txt` from
    [Releases](https://github.com/SecureSagaciousGenie/Win11-Security-Optimizer/releases)
    and check the hash (see [Verifying a release](#verifying-a-release)).
-2. Extract it, keeping `Start.bat` next to the `src` folder.
+2. Extract it, keeping `Start.bat` next to the `src` folder. A folder only
+   administrators can change is best, for example
+   `C:\Program Files\Win11-Security-Optimizer`, because you start the tool as
+   administrator.
 3. Double-click **`Start.bat`** and accept the admin prompt. Scanning works
    without admin; applying fixes does not.
 4. Click **Run Full Scan**.
@@ -88,16 +113,27 @@ Outbound traffic happens only for features you opt into:
 ## Safety: how every change is protected
 
 1. **Read-only by default.** Scans only read. Nothing changes until you confirm.
-2. **Restore point first.** Created before the first change in a session.
-3. **Backup before every change.** The previous value is saved to a JSON backup.
-4. **Rollback script.** Each change adds its own undo step to `Rollback_*.ps1`.
+2. **Restore point first.** Created before the first change in a session. If
+   System Protection is off, the tool turns it on for the system drive and leaves
+   it on.
+3. **Backup before every registry change.** The previous value is saved to a
+   JSON backup.
+4. **Rollback script.** Each undo step is in `Rollback_*.ps1` before its setting
+   changes, and it puts back what was there, not a default. A fix that fails
+   halfway is put back at once. On every change to the scripts a
+   real Windows machine gets 30 of the 34 fixes at once, undoes them and compares
+   the registry, Defender, the firewall, the audit policy and the logs.
 5. **Verify after apply.** Each fix is read back to confirm it took effect.
 6. **Idempotent.** A fix that is already in place changes nothing and adds no
    rollback step.
-7. **Admin-owned data.** Everything that runs elevated lives in a folder only
-   Administrators and SYSTEM can write. Ownership is checked before every use.
-   A folder that fails the check is moved aside, never trusted and never deleted.
-8. **Verified downloads.** Hayabusa and Chainsaw must match a pinned or
+7. **Admin-owned data.** Everything an elevated run executes, writes or reads
+   back lives in a folder only Administrators and SYSTEM can write. Ownership is
+   checked before every use. A folder that fails the check is moved aside, never
+   trusted and never deleted.
+8. **Clean start.** Before anything else, the tool puts back the module path,
+   search path and system folders that Windows itself reports, so nothing a
+   normal program planted there runs as administrator.
+9. **Verified downloads.** Hayabusa and Chainsaw must match a pinned or
    GitHub-published SHA-256. Autoruns and Sysmon must carry a valid MS signature.
    Both checks run again before every run. Anything that fails is refused.
 
@@ -110,9 +146,14 @@ Outbound traffic happens only for features you opt into:
   tools\       downloaded Pro Tools, Autoruns and Sysmon
   sysmon\      verified copy of the bundled Sysmon config
   evidence\    staging for evidence packs (deleted after zipping)
+  logs\        session_*.log, Hayabusa and Chainsaw results (only you and
+               administrators can read these)
 
-%LOCALAPPDATA%\Win11SecurityOptimizer\
-  logs\        session_*.log (read-only record, never executed)
+%ProgramData%\Win11SecurityOptimizer-temp-*\   temp files of an elevated run
+                                              (deleted when the window closes)
+
+%LOCALAPPDATA%\Win11SecurityOptimizer\    without administrator rights, and Scan.ps1
+  logs\        session_*.log
 ```
 
 Reports and evidence packs are saved where you choose (Documents by default).
@@ -123,7 +164,7 @@ Run the rollback script shown in the **Restore & Logs** tab from an elevated
 PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$env:ProgramData\Win11SecurityOptimizer\backups\Rollback_<timestamp>.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramData\Win11SecurityOptimizer\backups\Rollback_<timestamp>.ps1"
 ```
 
 Or open it and run only the steps you want to undo. The System Restore point
@@ -140,11 +181,11 @@ Each fix has a risk tier:
 - **High-risk:** can break things. Hidden unless you tick **Include high-risk
   fixes**.
 - **Audit-only:** reported, never changed (Secure Boot, TPM, BitLocker, Tamper
-  Protection, Credential Guard and patch age).
+  Protection, Credential Guard, patch age and who can change the tool's folder).
 
 **Apply Recommended Fixes** applies Safe and Elevated items, and High-risk only
-when ticked. Its confirm dialog groups every change by tier. Sysmon is never
-part of a bulk apply.
+when ticked. Its confirm dialog groups every change by tier. Fixes marked
+"one by one" are optional and never part of a bulk apply.
 
 "Rollback" below means the step the tool writes to `Rollback_*.ps1`. For a
 registry value it restores the previous value, or deletes the value when it did
@@ -152,19 +193,19 @@ not exist before.
 
 | ID | Tier | What it changes | How to undo |
 |---|---|---|---|
-| `DEF-RTP` | Safe | Turns Defender real-time protection on. | Rollback turns it off again. |
-| `DEF-CLOUD` | Safe | Defender MAPS reporting to Advanced and sample submission to SendSafeSamples. | Rollback sets MAPS to Disabled and restores the previous sample setting. |
-| `DEF-PUA` | Safe | Turns on blocking of potentially unwanted apps. | Rollback disables it. |
+| `DEF-RTP` | Safe | Turns Defender real-time protection on. | Rollback turns it off again if it was off. |
+| `DEF-CLOUD` | Safe | Defender MAPS reporting to Advanced and sample submission to SendSafeSamples. | Rollback restores both settings. |
+| `DEF-PUA` | Safe | Turns on blocking of potentially unwanted apps. | Rollback restores the setting: off or audit. |
 | `DEF-SIG` | Safe | Asks Defender to download new definitions. | Nothing to undo; definitions update on their own anyway. |
-| `DEF-ASR` | Elevated | Adds eight ASR rules in Block mode, merged into existing rules (Office child processes, obfuscated scripts, LSASS credential theft, vulnerable drivers, WMI persistence and more). | Rollback removes the rules it added and restores every earlier rule's action. |
-| `FW-Domain` | Safe | Turns the Domain firewall profile on. | Rollback turns it off. |
-| `FW-Private` | Safe | Turns the Private firewall profile on. | Rollback turns it off. |
-| `FW-Public` | Safe | Turns the Public firewall profile on. | Rollback turns it off. |
+| `DEF-ASR` | Elevated | Adds eight ASR rules in Block mode, merged into existing rules (Office child processes, obfuscated scripts, LSASS credential theft, vulnerable drivers, WMI persistence and more). | Rollback removes the rules it added and restores the ones it changed. |
+| `FW-Domain` | Safe | Turns the Domain firewall profile on. | Rollback turns it off again if it was off. |
+| `FW-Private` | Safe | Turns the Private firewall profile on. | Rollback turns it off again if it was off. |
+| `FW-Public` | Safe | Turns the Public firewall profile on. | Rollback turns it off again if it was off. |
 | `SS-EXPLORER` | Safe | `HKLM\...\CurrentVersion\Explorer` `SmartScreenEnabled` = `Warn`. | Rollback restores the value. |
 | `UAC-ENABLE` | Safe | `HKLM\...\Policies\System` `EnableLUA` = 1. Restart needed. | Rollback restores the value. |
 | `UAC-CONSENT` | Safe | `ConsentPromptBehaviorAdmin` = 5 (prompt for consent for non-Windows binaries). | Rollback restores the value. |
 | `UAC-SECUREDESK` | Safe | `PromptOnSecureDesktop` = 1. | Rollback restores the value. |
-| `SMB1` | Elevated | Disables the SMB1Protocol optional feature. Restart may be needed. | Rollback re-enables the feature. |
+| `SMB1` | Elevated | Disables the SMB1Protocol optional feature. Restart may be needed. | Rollback re-enables the feature if it was on. |
 | `LLMNR` | Elevated | `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient` `EnableMulticast` = 0. | Rollback restores the value. |
 | `AUTORUN` | Safe | `HKLM\...\Policies\Explorer` `NoDriveTypeAutoRun` = 255 (AutoRun off for all drives). | Rollback restores the value. |
 | `ACCT-GUEST` | Safe | Disables the built-in Guest account (RID 501). | Rollback re-enables it by SID. |
@@ -178,11 +219,35 @@ not exist before.
 | `NBTNS` | Elevated | `NetbiosOptions` = 2 on every `NetBT\Parameters\Interfaces\Tcpip_{GUID}` key. | Rollback restores each interface's value. |
 | `MDNS` | Elevated | `HKLM\SYSTEM\...\Dnscache\Parameters` `EnableMDNS` = 0. Casting and printer discovery may stop. | Rollback restores the value. |
 | `SMB-SIGN` | Elevated | Requires SMB signing on the server side, the client side or both (only the side that needs it). | Rollback sets that side back to not required. |
-| `SYSMON` | High-risk | Enables the built-in Sysmon feature or installs MS Sysmon, with the bundled config and a 512 MB log. Installs a driver and a service. | Rollback uninstalls Sysmon (after re-checking its hash), restores the log size and turns the feature off if the tool turned it on. |
+| `LOG-AUDIT` | Elevated | Turns on the 27 audit settings of the CIS benchmark: sign-ins, programs started, account and policy changes. Never turns one off. | Rollback restores each setting. |
+| `LOG-CMDLINE` | Elevated | `...\Policies\System\Audit` `ProcessCreationIncludeCmdLine_Enabled` = 1. A password typed into a command ends up in the Security log. | Rollback restores the value. |
+| `LOG-PSBLOCK` | Elevated | `HKLM\SOFTWARE\Policies\...\PowerShell\ScriptBlockLogging` `EnableScriptBlockLogging` = 1. A password inside a script ends up in the PowerShell log. | Rollback restores the value. |
+| `LOG-SIZE` | Safe | Lets the Security log grow to 192 MB, Application, Setup and System to 32 MB and PowerShell to 128 MB. | Rollback restores each size. |
+| `ASR-CIS` | Elevated, one by one | The other eight ASR rules of the CIS Defender benchmark: five block, three only log. Merged into existing rules. | Rollback removes or restores each rule. |
+| `SS-BLOCK` | Elevated, one by one | SmartScreen blocks unknown downloads with no way to go on: `EnableSmartScreen` = 1, `ShellSmartScreenLevel` = `Block`. | Rollback restores both values. |
+| `UAC-ALWAYS` | Elevated, one by one | `ConsentPromptBehaviorAdmin` = 2, so Windows' own programs ask too. | Rollback restores the value. |
+| `SYSMON` | High-risk, one by one | Enables the built-in Sysmon feature or installs MS Sysmon, with the bundled config and a 512 MB log. Installs a driver and a service. | Rollback uninstalls Sysmon (after re-checking its hash), restores the log size and turns the feature off if the tool turned it on. |
 
 Other changes: **Debloat** removals are undone from the MS Store (see
 [docs/REINSTALL.md](docs/REINSTALL.md)). **Startup** toggles move or rename the
 entry and can be switched back on in the same tab.
+
+## Framework mapping
+
+[docs/FRAMEWORK-MAPPING.md](docs/FRAMEWORK-MAPPING.md) lists, for each fix, the
+NIST SP 800-171 requirement it supports (Rev 2 and Rev 3), the matching CIS
+Benchmark item and the closest MITRE D3FEND technique. It also says where the fix
+is weaker than CIS. The same numbers appear under each check in the Security
+tab, in the report and in the JSON.
+
+| 34 fixes against the CIS Benchmarks | Fixes |
+|---|---|
+| Set the same value | 12 |
+| Same effect, set on the PC and not through policy | 13 |
+| Weaker than CIS | 6 |
+| No CIS item | 3 |
+
+The tool does not check or certify compliance with any framework.
 
 ---
 
@@ -241,7 +306,7 @@ Every app is reinstallable; see [docs/REINSTALL.md](docs/REINSTALL.md).
 - **Headless scan:**
 
   ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson C:\Temp\scan.json [-Deep]
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson C:\Reports\scan.json [-OutHtml C:\Reports\scan.html] [-Deep]
   ```
 
   Read-only. Exit code 0 clean, 1 something to review, 2 an alert, 3 the scan
@@ -264,20 +329,6 @@ This project is MIT. It ships no third-party program.
 Full attribution and the reasons behind each choice:
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## Screenshots
-
-<!-- Maintainer: save PNGs under docs/screenshots/ and uncomment the lines below. -->
-<!-- ![Dashboard](docs/screenshots/dashboard.png) -->
-<!-- ![Security fixes](docs/screenshots/security.png) -->
-<!-- ![Investigate cards](docs/screenshots/investigate.png) -->
-<!-- ![Pro Tools](docs/screenshots/pro-tools.png) -->
-<!-- ![Debloat presets](docs/screenshots/debloat.png) -->
-<!-- ![HTML report](docs/screenshots/report.png) -->
-
-_Screenshots will be added by the maintainer._
-
----
-
 ## Verifying a release
 
 Each release has a zip and `SHA256SUMS.txt`, built by the release workflow from
@@ -285,8 +336,16 @@ the tagged commit. Check the zip before extracting it:
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS.txt).Split(' ')[0]
-$actual = (Get-FileHash .\Win11-Security-Optimizer-v1.2.0.zip -Algorithm SHA256).Hash
+$actual = (Get-FileHash .\Win11-Security-Optimizer-v1.3.0.zip -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw 'Hash mismatch. Do not use this zip.' }
+```
+
+From 1.3.0 GitHub also signs a record of the build. With the
+[GitHub CLI](https://cli.github.com) you can check that the zip came from this
+repository and from which commit:
+
+```powershell
+gh attestation verify .\Win11-Security-Optimizer-v1.3.0.zip --repo SecureSagaciousGenie/Win11-Security-Optimizer
 ```
 
 ## Script signing (maintainers)
@@ -342,12 +401,16 @@ Notes:
 ```
 Start.bat                    double-click this
 Build-Exe.ps1                optional: build an .exe (maintainers)
+Build-Module.ps1             builds the PowerShell Gallery package (maintainers)
+src\CleanStart.ps1           runs first: puts back the paths Windows reports
 src\Optimizer.ps1            the GUI
 src\SecurityCore.ps1         scan, harden, debloat, DFIR, downloads, rollback
 src\Scan.ps1                 headless scan
-src\features\                Autoruns, baseline, hardening, Sysmon, report, evidence
+src\features\                Autoruns, baseline, hardening, logging, CIS level,
+                             frameworks, Sysmon, report, evidence
 config\sysmon\               bundled sysmon-modular config (MIT, pinned)
-docs\                        REINSTALL.md, DFIR-TOOLS.md
+module\                      the commands of the gallery package
+docs\                        framework mapping, threat model, DFIR tools, reinstall
 tests\                       Pester tests and fixtures
 .github\workflows\           CI, integration on a real Windows runner, release
 ```
@@ -381,12 +444,21 @@ category; that is expected.
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep the rules: read-only by default,
-every change backed up and reversible, plain-English explanations, tests first.
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md). What the tool
+defends itself against, and what it does not, is in the
+[threat model](docs/THREAT-MODEL.md). Use the tool only on computers you own or
+are authorized to administer.
+
+## Maintainer
+
+Ahmad Shaukat, Principal Information Security Engineer. He decides what goes in,
+answers vulnerability reports and publishes the releases; see
+[MAINTAINERS.md](MAINTAINERS.md).
+Site: https://ahmadwhosecures.is-a.dev/
 
 ## License
 

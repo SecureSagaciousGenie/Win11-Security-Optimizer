@@ -51,6 +51,28 @@ Describe 'Credential-theft hardening' {
         }
     }
 
+    Describe 'Reading a registry value' {
+        It 'says the value is not set when the key exists but holds nothing' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { }
+            $r = Read-RegistryValue -Path 'HKLM:\SOFTWARE\Empty' -Name 'Anything'
+            $r.Exists | Should -BeFalse
+            $r.Value | Should -BeNullOrEmpty
+        }
+        It 'returns the value when it is there, and says so when it is not' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { [pscustomobject]@{ Enabled = 0 } }
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Enabled').Exists | Should -BeTrue
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Enabled').Value | Should -Be 0
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Other').Exists | Should -BeFalse
+        }
+        It 'throws when the key cannot be read, so that never looks like "not set"' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { throw 'Access denied' }
+            { Read-RegistryValue -Path 'HKLM:\SOFTWARE\Locked' -Name 'Enabled' } | Should -Throw '*Access denied*'
+        }
+    }
+
     Describe 'LSA-PPL' {
         It 'passes for RunAsPPL=<V>' -ForEach @(@{ V = 1 }, @{ V = 2 }) {
             Mock Read-RegistryValue { New-RegRead $true $V }
@@ -308,6 +330,13 @@ Describe 'Credential-theft hardening' {
             Test-SmbSignApplied | Should -BeTrue
             Invoke-SmbSignFix
             $script:Core.Rollback.Count | Should -Be 1
+        }
+        It 'leaves no value behind where Windows used its own default' {
+            Mock Get-RegValue { $null }
+            Get-SmbSignUndo -Side Server | Should -Match "Remove-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters' -Name 'RequireSecuritySignature'"
+            Get-SmbSignUndo -Side Client | Should -Match 'LanmanWorkstation'
+            Mock Get-RegValue { 0 }
+            Get-SmbSignUndo -Side Server | Should -Not -Match 'Remove-ItemProperty'
         }
     }
 

@@ -1,0 +1,30 @@
+# Author: Ahmad Shaukat
+name: Something does not work
+description: A scan, a fix, a rollback or the window fails
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tool version
+      description: Shown at the bottom left of the window
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Run winver
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Lines from Restore & Logs
+      description: Remove user names, computer names and file paths first

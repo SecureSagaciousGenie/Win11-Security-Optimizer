@@ -4,6 +4,80 @@ Author: Ahmad Shaukat
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-31
+
+### Security
+- An elevated run no longer trusts what a normal program can set. Up to 1.2.0 it
+  loaded PowerShell modules from the user's Documents folder first and took its
+  data folder and log path from environment variables. A program running as the
+  same user could plant a module or change a variable and have its code run, or
+  files written, as administrator the next time the tool was started. Now
+  `CleanStart.ps1` runs before anything else and puts back the paths Windows
+  itself reports. Everyone on 1.2.0 or older should update.
+- Session logs, Hayabusa and Chainsaw results and temp files of an elevated run
+  moved from the user's folders to folders only administrators can change.
+- The rollback script loads the modules of Windows only, and its instructions
+  use `-NoProfile`.
+- `Start.bat` clears the variables that make .NET load a profiler DLL, and works
+  from a folder with a quote in its name.
+
+### Added
+- **Evidence logging:** the 27 audit settings of the CIS benchmark, command lines
+  in process events, PowerShell script logging and larger event logs. Each fix
+  only adds and can be undone.
+- **Optional CIS level fixes**, offered one by one: the other eight ASR rules,
+  SmartScreen that cannot be clicked away and an administrator prompt every time.
+- NIST SP 800-171, CIS and MITRE D3FEND numbers under each check in the window,
+  in the report and in the JSON, with a summary by requirement.
+  `docs/FRAMEWORK-MAPPING.md` lists them and says where a fix is weaker than CIS.
+- A check that tells you when normal programs can change this tool's own folder.
+- The dashboard shows what to fix first and the results by NIST SP 800-171
+  requirement.
+- `Scan.ps1 -OutHtml` writes the report without the window.
+- A PowerShell Gallery package with `Invoke-W11SecurityScan`,
+  `Start-W11SecurityOptimizer` and `Get-W11FrameworkMap`. Not published yet.
+- Release files carry a signed record of the build, which `gh attestation verify`
+  checks.
+- `docs/THREAT-MODEL.md`, `MAINTAINERS.md`, `CONTRIBUTING.md` and issue forms.
+- `SECURITY.md` states authorized use and a second way to report privately.
+
+### Changed
+- Four new logging checks count towards the score and two checks are stricter, so
+  the score of an unchanged PC can drop.
+- Workflow actions moved off Node.js 20, are pinned to a commit and are kept
+  current by Dependabot.
+- The license names the maintainer.
+- The README says that the JSON backup covers registry changes. It said every
+  change; other changes are undone by the rollback script.
+
+### Fixed
+- The undo step is on disk before a setting changes. It used to be written
+  afterwards, and not at all when a fix failed halfway. Such a fix is now put
+  back at once.
+- Undo steps put back what was there. For Defender real-time, cloud and PUA
+  protection, the firewall, SMBv1 and the Windows Update service they always
+  switched the setting off, whatever it had been before, and a fix applied twice
+  added a second step. A fix that is in place now changes nothing and adds none.
+- Turning on real-time protection waits until Defender runs. The tool used to
+  check too early and call a fix that had worked not verified.
+- Undoing a registry fix restores the type of the value too and removes the keys
+  the fix had to create.
+- The ASR check counts the eight standard rules. Any three rules in Block mode
+  used to pass. PUA protection in audit mode no longer passes either.
+- Creating the restore point leaves the setting for how often Windows makes one
+  as it was.
+- The window: status marks and severity labels have their colours again, card
+  titles are no longer black on black, rows have no light band over the text, the
+  **Fix** buttons are in view and long status lines wrap. A test now measures the
+  contrast of every text on every page.
+- A check no longer ends in "Could not read" when its registry key exists but
+  holds no values.
+- The note left for a removed app holds a command that brings it back. The path
+  in it was empty.
+- **Open Backup Folder** opens the folder the backups are really in.
+- `Start.bat` keeps Windows line endings in the zip. With the wrong ones cmd.exe
+  can miss a label.
+
 ## [1.2.0] - 2026-10-12
 
 ### Security

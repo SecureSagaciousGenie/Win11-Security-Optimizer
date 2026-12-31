@@ -29,8 +29,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the signed record of where and from which commit the files were built.
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve the version and release notes
         id: ver
@@ -47,11 +50,21 @@ jobs:
           else
             label="v$core-dryrun-${GITHUB_SHA::7}"
           fi
-          awk -v v="$core" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { f = 0 } f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          # GitHub shows every line end in release notes as a line break, so the
+          # wrapped lines of the changelog are joined again.
+          awk -v v="$core" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { f = 0 } f' CHANGELOG.md | awk '
+            function flush() { if (p != "") print p; p = "" }
+            /^[[:space:]]*```/ { flush(); print; code = !code; next }
+            code { print; next }
+            /^[[:space:]]*$/ { flush(); print ""; next }
+            /^(#|\||[[:space:]]*(- |[0-9]+\. ))/ { flush(); p = $0; next }
+            { sub(/^[[:space:]]+/, ""); p = (p == "" ? $0 : p " " $0) }
+            END { flush() }' > "$RUNNER_TEMP/notes.md"
           if [ ! -s "$RUNNER_TEMP/notes.md" ]; then echo "::error::CHANGELOG.md has no section for $core"; exit 1; fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "zip=Win11-Security-Optimizer-$label.zip" >> "$GITHUB_OUTPUT"
           echo "Version $core, release label $label"
+          cat "$RUNNER_TEMP/notes.md"
 
       - name: Zip the repository and write SHA256SUMS.txt
         shell: bash
@@ -68,7 +81,7 @@ jobs:
           cat SHA256SUMS.txt
           listing=$(unzip -Z1 "$ZIP")
           for f in Start.bat LICENSE README.md THIRD-PARTY-NOTICES.md CHANGELOG.md SECURITY.md \
-                   src/Optimizer.ps1 src/SecurityCore.ps1 src/Scan.ps1 config/sysmon/sysmonconfig.xml; do
+                   src/CleanStart.ps1 src/Optimizer.ps1 src/SecurityCore.ps1 src/Scan.ps1 config/sysmon/sysmonconfig.xml; do
             if ! grep -qxF "Win11-Security-Optimizer-$LABEL/$f" <<< "$listing"; then echo "::error::$f is missing from the zip"; exit 1; fi
           done
           # Third-party programs are downloaded at runtime, never shipped.
@@ -80,13 +93,21 @@ jobs:
           echo "Files in the zip: $(wc -l <<< "$listing")"
 
       - name: Keep the zip and checksums as an artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ steps.ver.outputs.label }}
           path: |
             dist/${{ steps.ver.outputs.zip }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Sign a record of this build
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/${{ steps.ver.outputs.zip }}
+            dist/SHA256SUMS.txt
 
       - name: Attach to the release
         if: github.ref_type == 'tag'

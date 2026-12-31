@@ -82,6 +82,11 @@ $coreText = $coreText.Substring(0, $regionStart) + $featureText.ToString() + $co
 # Remove the runtime dot-source of SecurityCore (we inline it instead) and the
 # bare "param()"/CmdletBinding at the top is kept; ps2exe honors it.
 $guiText = $guiText -replace '(?m)^\s*\.\s+\$script:CorePath\s*$', '# (SecurityCore inlined by Build-Exe.ps1)'
+# CleanStart has to run before anything else, so it goes in front of the core.
+$cleanText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src\CleanStart.ps1') -Raw
+$cleanLine = ". (`$PSScriptRoot + '\CleanStart.ps1')"
+if ($guiText.IndexOf($cleanLine) -lt 0) { throw 'Optimizer.ps1 does not load CleanStart.ps1.' }
+$guiText = $guiText.Replace($cleanLine, '# (CleanStart inlined at the top by Build-Exe.ps1)')
 # A param block is only legal at the top of a script, so lift the GUI's
 # [CmdletBinding()] param(...) out and put it first in the merged file.
 $guiAst = [System.Management.Automation.Language.Parser]::ParseInput($guiText, [ref]$tokens, [ref]$parseErrors)
@@ -95,10 +100,13 @@ if ($guiAst.ParamBlock) {
 }
 $merged  = @"
 # ============================================================
-#  AUTO-MERGED BUILD  (SecurityCore + features + Optimizer)
+#  AUTO-MERGED BUILD  (CleanStart + SecurityCore + features + Optimizer)
 #  Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 # ============================================================
 $paramText
+
+$cleanText
+Use-CleanEnvironment
 
 $coreText
 
@@ -138,7 +146,7 @@ $ps2exeArgs = @{
     title       = 'Windows 11 Security Optimizer'
     product     = 'Windows 11 Security Optimizer'
     description = 'Audit, harden, debloat and investigate Windows 11 security.'
-    version     = '1.2.0.0'
+    version     = '1.3.0.0'
     STA         = $true
 }
 if ($RequireAdmin) { $ps2exeArgs['requireAdmin'] = $true }

@@ -12,10 +12,10 @@ BeforeDiscovery {
 Describe 'Features' {
     BeforeAll {
         $script:RepoRoot = Split-Path -Parent $PSScriptRoot
-        $script:SavedEnv = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramData = $env:ProgramData; W11SO_SESSION_LOG = $env:W11SO_SESSION_LOG }
+        $script:SavedEnv = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramData = $env:ProgramData }
         $env:LOCALAPPDATA = Join-Path $TestDrive 'LocalAppData'
         $env:ProgramData  = Join-Path $TestDrive 'ProgramData'
-        Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue
+        [System.AppDomain]::CurrentDomain.SetData('W11SO.SessionLog', $null)
         New-Item -ItemType Directory -Path $env:LOCALAPPDATA, $env:ProgramData -Force | Out-Null
 
         . (Join-Path $PSScriptRoot 'Fakes.ps1')
@@ -44,8 +44,6 @@ Describe 'Features' {
     AfterAll {
         $env:LOCALAPPDATA = $script:SavedEnv.LOCALAPPDATA
         $env:ProgramData  = $script:SavedEnv.ProgramData
-        if ($script:SavedEnv.W11SO_SESSION_LOG) { $env:W11SO_SESSION_LOG = $script:SavedEnv.W11SO_SESSION_LOG }
-        else { Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue }
     }
     BeforeEach { Set-StrictMode -Version 2.0 }
 
@@ -53,7 +51,7 @@ Describe 'Features' {
         It 'lists every feature file explicitly and in a fixed order' {
             $parsed = Get-ScriptAst -Path (Join-Path $script:RepoRoot 'src\SecurityCore.ps1')
             $listed = @(Get-FeatureFileList -Ast $parsed.Ast)
-            $listed | Should -Be @('Common.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Sysmon.ps1', 'Report.ps1', 'Evidence.ps1')
+            $listed | Should -Be @('Common.ps1', 'Frameworks.ps1', 'EventGuidance.ps1', 'Autoruns.ps1', 'Baseline.ps1', 'Hardening.ps1', 'Logging.ps1', 'CisLevel.ps1', 'Sysmon.ps1', 'SelfCheck.ps1', 'Report.ps1', 'Evidence.ps1')
             $onDisk = @(Get-ChildItem -LiteralPath (Join-Path $script:RepoRoot 'src\features') -Filter *.ps1 | ForEach-Object { $_.Name } | Sort-Object)
             $onDisk | Should -Be @($listed | Sort-Object)
         }

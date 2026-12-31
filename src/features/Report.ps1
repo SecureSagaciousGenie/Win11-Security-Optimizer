@@ -136,10 +136,22 @@ pre { white-space: pre-wrap; word-wrap: break-word; font-family: Consolas, monos
     [void]$sb.AppendLine('<h2>Security findings</h2>')
     if (@($SecurityFindings).Count -eq 0) { [void]$sb.AppendLine('<p class="muted">No security scan was run in this session.</p>') }
     else {
-        [void]$sb.AppendLine('<table><tr><th>Status</th><th>Check</th><th>Severity</th><th>Current</th><th>Expected</th><th>Advice</th></tr>')
+        [void]$sb.AppendLine('<table><tr><th>Status</th><th>Check</th><th>Severity</th><th>Current</th><th>Expected</th><th>Advice</th><th>Supports</th></tr>')
         foreach ($f in @($SecurityFindings | Where-Object { $_ })) {
             $cls = ([string]$f.Status).ToLowerInvariant()
-            [void]$sb.AppendLine(('<tr><td class="{0}">{1}</td><td>{2}</td><td>{3}</td><td>{4}</td><td>{5}</td><td>{6}</td></tr>' -f (& $h $cls), (& $h $f.Status), (& $h $f.Name), (& $h $f.Severity), (& $h $f.Observed), (& $h $f.Expected), (& $h $f.Advice)))
+            $ref = if ($f.PSObject.Properties.Name -contains 'Frameworks') { Format-FrameworkReference -Reference $f.Frameworks } else { '' }
+            [void]$sb.AppendLine(('<tr><td class="{0}">{1}</td><td>{2}</td><td>{3}</td><td>{4}</td><td>{5}</td><td>{6}</td><td>{7}</td></tr>' -f (& $h $cls), (& $h $f.Status), (& $h $f.Name), (& $h $f.Severity), (& $h $f.Observed), (& $h $f.Expected), (& $h $(if ($f.Status -eq 'Pass') { 'Nothing to do.' } else { $f.Advice })), (& $h $ref)))
+        }
+        [void]$sb.AppendLine('</table>')
+    }
+    $requirements = @(Get-RequirementSummary -Findings $SecurityFindings)
+    if ($requirements.Count -gt 0) {
+        [void]$sb.AppendLine('<h2>By NIST SP 800-171 requirement</h2>')
+        [void]$sb.AppendLine('<p>The settings above, grouped by the Rev 2 requirement they support. A requirement also needs policy, people and evidence, so a row with nothing open does not prove that it is met.</p>')
+        [void]$sb.AppendLine('<table><tr><th>Requirement</th><th>About</th><th>Passed</th><th>Not checked or optional</th><th>Open</th></tr>')
+        foreach ($r in $requirements) {
+            $open = if (@($r.Open).Count -eq 0) { 'None' } else { @($r.Open) -join '; ' }
+            [void]$sb.AppendLine(('<tr><td>{0}</td><td>{1}</td><td>{2} of {3}</td><td>{4}</td><td class="{5}">{6}</td></tr>' -f (& $h $r.Requirement), (& $h $r.Title), $r.Passed, $r.Checks, $r.NotChecked, $(if (@($r.Open).Count -eq 0) { 'muted' } else { 'warning' }), (& $h $open)))
         }
         [void]$sb.AppendLine('</table>')
     }
@@ -160,7 +172,7 @@ pre { white-space: pre-wrap; word-wrap: break-word; font-family: Consolas, monos
     }
     [void]$sb.AppendLine('<h2>Rollback</h2>')
     if ($RollbackPath -and @($Changes).Count -gt 0) {
-        [void]$sb.AppendLine(('<p>To undo this session''s changes, run this script in an elevated PowerShell after reviewing it:</p><pre>powershell -ExecutionPolicy Bypass -File "{0}"</pre>' -f (& $h $RollbackPath)))
+        [void]$sb.AppendLine(('<p>To undo this session''s changes, run this script in an elevated PowerShell after reviewing it:</p><pre>powershell -NoProfile -ExecutionPolicy Bypass -File "{0}"</pre>' -f (& $h $RollbackPath)))
     } else { [void]$sb.AppendLine('<p class="muted">Nothing to roll back.</p>') }
 
     [void]$sb.AppendLine('<h2>External tools</h2>')

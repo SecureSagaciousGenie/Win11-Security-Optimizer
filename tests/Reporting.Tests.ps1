@@ -32,6 +32,15 @@ Describe 'Reporting and responder actions' {
             $script:Html | Should -Not -Match '<b onmouseover'
             $script:Html | Should -Match ([regex]::Escape('do this<br>Search for: thing'))
         }
+        It 'gives advice for an open result and none for a passed one' {
+            $html = New-HtmlReport -SecurityFindings @(
+                (New-Finding -Id 'A' -Category 'c' -Name 'Open one' -Severity 'High' -Status 'Fail' -Observed '1' -Expected '0' -Advice 'Turn it off'),
+                (New-Finding -Id 'B' -Category 'c' -Name 'Passed one' -Severity 'High' -Status 'Pass' -Observed '0' -Expected '0' -Advice 'Turn that off too')
+            ) -MachineName 'PC1'
+            $html | Should -Match 'Turn it off'
+            $html | Should -Not -Match 'Turn that off too'
+            $html | Should -Match 'Nothing to do\.'
+        }
         It 'encodes every other dynamic value' {
             $script:Html | Should -Match ([regex]::Escape('WDigest &lt;b&gt;bold&lt;/b&gt;'))
             $script:Html | Should -Match ([regex]::Escape('Fix it &amp; go'))

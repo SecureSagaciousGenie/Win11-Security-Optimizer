@@ -2,3 +2,5 @@
 tests/fixtures/** binary
 # Vendored configuration is pinned by SHA-256; keep its exact bytes.
 config/sysmon/*.xml -text
+# cmd.exe can miss a label in a batch file with LF line endings.
+*.bat text eol=crlf

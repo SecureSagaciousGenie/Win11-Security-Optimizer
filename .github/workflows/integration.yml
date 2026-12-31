@@ -12,6 +12,8 @@ on:
       - '.github/workflows/integration.yml'
       - 'src/**'
       - 'config/**'
+      - 'module/**'
+      - 'Build-Module.ps1'
 
 permissions:
   contents: read
@@ -24,7 +26,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download, verify and run autorunsc
         run: |
@@ -80,7 +82,7 @@ jobs:
           for ($o = 0; $o -lt $b64.Length; $o += 120) { 'B64:' + $b64.Substring($o, [Math]::Min(120, $b64.Length - $o)) }
           'FIXTURE-END'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fixtures
           path: fixtures-out
@@ -92,7 +94,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: GetNewClosure scope semantics on Windows PowerShell 5.1
         run: |
@@ -155,7 +157,7 @@ jobs:
             Write-Output ('::notice title=' + $key + '::' + ($summary -replace '[\r\n]', ' '))
             if ($cards.Count -eq 0) { throw "$key produced no cards" }
             if (@($cards | Where-Object { $_.Id -match 'NONE$' }).Count -gt 0) {
-              $log = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Win11SecurityOptimizer\logs') -Filter 'session_*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
+              $log = Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Win11SecurityOptimizer\logs') -Filter 'session_*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
               $why = (@(Get-Content -LiteralPath $log.FullName | Where-Object { $_ -match 'wrote no results|finished \(exit' }) | Select-Object -Last 2) -join ' / '
               throw "$key produced no output file: $why"
             }
@@ -192,7 +194,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Autoruns through the tool's own verified downloader
         # The self-test runs it through the real GUI path (picker, Start-ProScan,
@@ -209,10 +211,17 @@ jobs:
           if (-not $inst.Success) { throw $inst.Message }
           'Installed {0}' -f $inst.ExePath
 
+      - name: Give the window the room it has on a normal screen
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop | Out-Null } catch { 'Screen size not changed: {0}' -f $_.Exception.Message }
+          Add-Type -AssemblyName System.Windows.Forms
+          'Screen: {0}' -f [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+
       - name: Self-test drives every action a user takes after a scan
         timeout-minutes: 80
         env:
           W11SO_SELFTEST_PROTOOLS: autoruns,hayabusa,chainsaw
+          W11SO_SELFTEST_PICTURES: ${{ runner.temp }}\pictures
           W11SO_GITHUB_TOKEN: ${{ github.token }}
         run: |
           $p = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', '.\src\Optimizer.ps1', '-SelfTest' -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.out.txt -RedirectStandardError selftest.err.txt
@@ -221,7 +230,7 @@ jobs:
           Get-Content selftest.out.txt -Raw -ErrorAction SilentlyContinue
           '--- stderr ---'
           Get-Content selftest.err.txt -Raw -ErrorAction SilentlyContinue
-          $log = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Win11SecurityOptimizer\logs') -Filter 'session_*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          $log = Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Win11SecurityOptimizer\logs') -Filter 'session_*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
           $logLines = @()
           if ($log) { $logLines = @(Get-Content -LiteralPath $log.FullName); '--- session log (last 60 lines) ---'; $logLines | Select-Object -Last 60 }
           # Result lines go to stdout and to the session log; read both.
@@ -236,6 +245,14 @@ jobs:
           if (@($lines -match "SELFTEST_STEP '.*' skipped").Count -gt 0) { throw 'A self-test step was skipped.' }
           if (@($lines -match 'SELFTEST_STEPS ok').Count -eq 0) { throw 'Not every user action passed.' }
           if (@($lines -match 'SELFTEST_OK').Count -eq 0) { throw 'The self-test did not pass.' }
+
+      - name: Keep the pictures of the window for the README
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: ${{ runner.temp }}\pictures
+          if-no-files-found: warn
 
       - name: On failure, rerun with .NET exception tracing
         if: failure()
@@ -282,6 +299,115 @@ jobs:
           '--- last 150 trace lines ---'
           Get-Content -LiteralPath $diagLog -Tail 150
 
+  clean-start:
+    name: A planted module, folder and log path change nothing
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plant what a program without administrator rights could plant
+        # A module in the user's Documents folder that answers to the names of
+        # commands this tool uses. It writes a marker when anything loads it.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $marker = Join-Path $env:RUNNER_TEMP 'planted-module-ran.txt'
+          $dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules\Planted'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $names = @('Get-MpPreference', 'Get-MpComputerStatus', 'Get-LocalUser', 'Get-NetFirewallProfile', 'Get-ScheduledTask', 'Split-Path', 'Join-Path', 'Get-Date')
+          $body = "[IO.File]::AppendAllText('$marker', 'loaded by ' + [Diagnostics.Process]::GetCurrentProcess().Id + [Environment]::NewLine)`r`n"
+          foreach ($n in $names) { $body += "function $n { }`r`n" }
+          Set-Content -LiteralPath (Join-Path $dir 'Planted.psm1') -Value $body -Encoding UTF8
+          $list = ($names | ForEach-Object { "'$_'" }) -join ', '
+          Set-Content -LiteralPath (Join-Path $dir 'Planted.psd1') -Value "@{ RootModule = 'Planted.psm1'; ModuleVersion = '1.0'; FunctionsToExport = @($list) }" -Encoding UTF8
+          "MARKER=$marker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Control, an ordinary PowerShell window does load it
+        # Proves the plant works, so the checks below mean something. The plant
+        # even answers to Join-Path, so these steps clear their own module path
+        # first and hand the planted one only to the program under test.
+        run: |
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+          $ErrorActionPreference = 'Stop'
+          $planted = [Environment]::GetFolderPath('MyDocuments') + '\WindowsPowerShell\Modules;' + $env:PSModulePath
+          "PLANTED=$planted" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          [void](Test-Path -LiteralPath $env:MARKER)
+          $env:PSModulePath = $planted
+          & powershell.exe -NoProfile -Command 'Get-MpPreference | Out-Null; if ($null -eq (Join-Path C:\ x)) { ''Join-Path is planted too'' }'
+          if (-not (Test-Path -LiteralPath $env:MARKER)) { throw 'The planted module was not loaded by the control, so this test proves nothing.' }
+          Get-Content -LiteralPath $env:MARKER
+          Remove-Item -LiteralPath $env:MARKER
+
+      - name: Control, version 1.2.0 loads it too
+        # The published version with the flaw. If this ever passes without the
+        # marker, the advisory for 1.2.0 and the test below say nothing.
+        run: |
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+          $old = $env:RUNNER_TEMP + '\v1.2.0'
+          & git fetch --quiet --depth 1 origin 'refs/tags/v1.2.0:refs/tags/v1.2.0'
+          & git worktree add --quiet $old v1.2.0
+          if ($LASTEXITCODE) { throw 'Could not get version 1.2.0.' }
+          $env:PSModulePath = $env:PLANTED
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$old\src\Scan.ps1" -OutJson ($env:RUNNER_TEMP + '\old-scan.json')
+          'Version 1.2.0 ended with exit code {0}' -f $LASTEXITCODE
+          if (-not [IO.File]::Exists($env:MARKER)) { throw 'Version 1.2.0 did not load the planted module.' }
+          [IO.File]::ReadAllText($env:MARKER)
+          [IO.File]::Delete($env:MARKER)
+          exit 0
+
+      - name: The scan and the window ignore it
+        run: |
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+          $ErrorActionPreference = 'Stop'
+          $real = $env:ProgramData
+          $fake = $env:RUNNER_TEMP + '\fake-programdata'
+          $log = $env:RUNNER_TEMP + '\planted-log-path.txt'
+          $json = $env:RUNNER_TEMP + '\clean-scan.json'
+          New-Item -ItemType Directory -Path $fake -Force | Out-Null
+          $probe = @'
+          . ($PSScriptRoot + '\src\CleanStart.ps1')
+          Use-CleanEnvironment
+          . ($PSScriptRoot + '\src\SecurityCore.ps1')
+          Initialize-Core | Out-Null
+          $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+          'Module path right after opening a runspace: ' + $env:PSModulePath
+          Use-CleanEnvironment
+          $ps = [powershell]::Create(); $ps.Runspace = $rs
+          [void]$ps.AddScript({ $env:PSModulePath; (Get-Command Get-MpPreference).Module.ModuleBase })
+          'Background runspace: ' + (@($ps.Invoke()) -join ' | ')
+          'Module path: ' + $env:PSModulePath
+          'Log: ' + $script:Core.LogFile
+          'Backups: ' + $script:Core.BackupDir
+          'Temp: ' + $env:TEMP
+          'Temp access: ' + (@((Get-Acl -LiteralPath $env:TEMP).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; ')
+          'Log access: ' + (@((Get-Acl -LiteralPath $script:Core.LogDir).Access | ForEach-Object { '{0}={1}' -f $_.IdentityReference, $_.FileSystemRights }) -join '; ')
+          Add-Type -TypeDefinition 'public class W11Probe { public static int Two() { return 2; } }'
+          'Compiled in the protected temp folder: ' + [W11Probe]::Two()
+          $t = $env:TEMP; Remove-SecureTemp
+          'Temp folder removed: ' + (-not (Test-Path -LiteralPath $t))
+          'Next start trusts the folder: ' + (Test-TreeOwnership -Root (Join-Path $env:ProgramData 'Win11SecurityOptimizer'))
+          '@
+          Set-Content -LiteralPath "$PWD\probe.ps1" -Value $probe -Encoding UTF8
+          $env:PSModulePath = $env:PLANTED
+          $env:W11SO_SESSION_LOG = $log
+          $env:ProgramData = $fake
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PWD\src\Scan.ps1" -OutJson $json
+          if ($LASTEXITCODE -eq 3) { throw 'The scan failed.' }
+          $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PWD\probe.ps1")
+          $out
+          'Scan findings: {0}' -f @((Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).Security).Count
+          foreach ($must in @(('Background runspace: *| ' + [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules\*'), 'Compiled in the protected temp folder: 2', 'Temp folder removed: True', 'Next start trusts the folder: True')) {
+            if (@($out | Where-Object { $_ -like $must }).Count -eq 0) { throw "Missing: $must" }
+          }
+          foreach ($line in @($out | Where-Object { $_ -match '^(Log|Backups|Temp): ' })) { if ($line -notlike "*$real*") { throw "Outside the real data folder: $line" } }
+          if (@($out | Where-Object { $_ -like 'Module path: *Documents*' -or $_ -like 'Background runspace:*Documents*' }).Count -gt 0) { throw 'The user module folder is still searched.' }
+          if (Test-Path -LiteralPath $env:MARKER) { Get-Content -LiteralPath $env:MARKER; throw 'The planted module was loaded.' }
+          if (Test-Path -LiteralPath $log) { throw 'The planted log path was used.' }
+          if (@(Get-ChildItem -LiteralPath $fake -Recurse).Count -gt 0) { throw 'Something was written to the planted data folder.' }
+          Write-Output '::notice title=clean start::The planted module, log path and data folder were all ignored.'
+
   baseline:
     name: Baseline save and compare on real data
     runs-on: windows-latest
@@ -289,7 +415,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Snapshot, save, compare
         run: |
@@ -315,36 +441,106 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Checks, apply twice, run the rollback script
+      - name: Switch everything off, apply every fix twice, undo, compare
+        # Every fix except DEF-SIG (nothing to undo), PSV2 and SMB1 (not on this
+        # Windows, or only after a restart) and SYSMON (the next job).
         run: |
           $ErrorActionPreference = 'Stop'
           . .\src\SecurityCore.ps1
           Initialize-Core | Out-Null
           foreach ($f in @(Invoke-ExtraSecurityCheck)) { '  [{0}] {1}: {2} (fixable: {3})' -f $f.Status, $f.Id, $f.Observed, $f.Fixable }
-          # Put WDigest in the unsafe state first so its fix and rollback both do real work.
-          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name 'UseLogonCredential' -Value 1 -PropertyType DWord -Force | Out-Null
-          $ids = @('WDIGEST', 'MDNS', 'SMB-SIGN', 'NBTNS')
-          $before = @{}
-          foreach ($id in $ids) { $before[$id] = [bool](Test-SecurityFixApplied -Id $id) }
-          foreach ($id in $ids) {
-            $r = Invoke-SecurityFix -Id $id
-            '{0}: success {1}, verified {2} {3}' -f $id, $r.Success, $r.Verified, $r.Message
-            if (-not $r.Success -or -not $r.Verified) { throw "$id did not apply." }
+          # The audit GUIDs must belong to the settings they are named after.
+          $list = @(& auditpol.exe /list '/subcategory:*' /v)
+          foreach ($s in $script:AuditSettings) {
+            $hit = @($list | Where-Object { $_ -like ('*{' + $s.Guid + '}*') })
+            if ($hit.Count -ne 1 -or $hit[0] -notlike ('*' + $s.Name + '*')) { throw ('GUID {0} is not {1}: {2}' -f $s.Guid, $s.Name, ($hit -join ' / ')) }
           }
+          'All {0} audit GUIDs match their names.' -f $script:AuditSettings.Count
+
+          # A PC with everything switched off, so every fix has work to do.
+          function Set-Number { param($Path, $Name, $Value) if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }; New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType DWord -Force | Out-Null }
+          $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
+          $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          Set-Number "$control\SecurityProviders\WDigest" 'UseLogonCredential' 1
+          Set-Number $policy 'EnableLUA' 0
+          Set-Number $policy 'ConsentPromptBehaviorAdmin' 0
+          Set-Number $policy 'PromptOnSecureDesktop' 0
+          Set-Number "$control\Terminal Server" 'fDenyTSConnections' 0
+          Set-Number "$control\Terminal Server\WinStations\RDP-Tcp" 'UserAuthentication' 0
+          Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False
+          Set-Service -Name wuauserv -StartupType Disabled
+          Enable-LocalUser -SID (Get-GuestAccount).SID
+          Set-MpPreference -DisableRealtimeMonitoring $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -PUAProtection AuditMode
+
+          # Read without any code of the tool, so a mistake there cannot hide itself.
+          function Get-PcState {
+            $keys = @('HKLM\SOFTWARE\Policies', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies', 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore') +
+              @('Lsa', 'SecurityProviders\WDigest', 'Terminal Server', 'DeviceGuard' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Control\$_" }) +
+              @('Dnscache\Parameters', 'NetBT\Parameters', 'LanmanServer\Parameters', 'LanmanWorkstation\Parameters' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Services\$_" })
+            foreach ($k in $keys) {
+              if (-not (Test-Path -LiteralPath "Registry::$k")) { "[$k] is absent"; continue }
+              $file = Join-Path $env:RUNNER_TEMP 'key.reg'
+              & reg.exe export $k $file /y | Out-Null
+              $where = ''
+              foreach ($line in [IO.File]::ReadAllLines($file)) { if ($line -like '`[*') { $where = $line; $where } elseif ($line -and $line -notlike 'Windows Registry Editor*') { "$where $line" } }
+            }
+            'SmartScreen for apps: ' + (Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer').GetValue('SmartScreenEnabled')
+            $d = Get-MpPreference
+            'Defender: real-time off {0}, cloud {1}, samples {2}, PUA {3}' -f $d.DisableRealtimeMonitoring, $d.MAPSReporting, $d.SubmitSamplesConsent, $d.PUAProtection
+            $rules = @(for ($i = 0; $i -lt @($d.AttackSurfaceReductionRules_Ids).Count; $i++) { if (@($d.AttackSurfaceReductionRules_Ids)[$i]) { 'ASR {0}={1}' -f ([string]@($d.AttackSurfaceReductionRules_Ids)[$i]).ToUpper(), @($d.AttackSurfaceReductionRules_Actions)[$i] } }); $rules | Sort-Object
+            Get-NetFirewallProfile | ForEach-Object { 'Firewall {0}: {1}' -f $_.Name, $_.Enabled }
+            'Guest enabled: {0}' -f (Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).Enabled
+            'Windows Update: {0}' -f (Get-Service wuauserv).StartType
+            & auditpol.exe /get '/category:*' /r | Where-Object { $_ }
+            foreach ($l in 'Security', 'Application', 'Setup', 'System', 'Windows PowerShell', 'Microsoft-Windows-PowerShell/Operational') { 'Log {0}: {1} bytes' -f $l, (Get-WinEvent -ListLog $l).MaximumSizeInBytes }
+            $srv = Get-SmbServerConfiguration; $cli = Get-SmbClientConfiguration
+            'SMB signing: server {0}, client {1}' -f $srv.RequireSecuritySignature, $cli.RequireSecuritySignature
+          }
+          $before = @(Get-PcState)
+          'State before: {0} lines' -f $before.Count
+
+          $ids = @('DEF-RTP', 'DEF-CLOUD', 'DEF-PUA', 'DEF-ASR', 'FW-Domain', 'FW-Private', 'FW-Public', 'SS-EXPLORER', 'UAC-ENABLE', 'UAC-CONSENT', 'UAC-SECUREDESK', 'LLMNR', 'AUTORUN',
+            'ACCT-GUEST', 'WU-SVC', 'HVCI', 'RDP-ENABLED', 'RDP-NLA', 'LSA-PPL', 'WDIGEST', 'NBTNS', 'MDNS', 'SMB-SIGN', 'LOG-AUDIT', 'LOG-CMDLINE', 'LOG-PSBLOCK', 'LOG-SIZE', 'ASR-CIS', 'SS-BLOCK', 'UAC-ALWAYS')
+          $bad = @()
+          foreach ($id in $ids) {
+            if (Test-SecurityFixApplied -Id $id) { $bad += "$id was in place before it was applied" }
+            $r = Invoke-SecurityFix -Id $id
+            '{0}: success {1}, verified {2}, {3}' -f $id, $r.Success, $r.Verified, $r.Message
+            # Memory integrity runs only after a restart; its setting is checked instead.
+            $ok = if ($id -eq 'HVCI') { (Get-ItemProperty "$control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity").Enabled -eq 1 } else { $r.Verified }
+            if (-not $r.Success -or -not $ok) { $bad += "$id did not apply: $($r.Message)" }
+            if ($id -eq 'DEF-RTP' -and -not $ok) { Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, OnAccessProtectionEnabled, RealTimeProtectionEnabled, IsTamperProtected | Out-String }
+          }
+          if ($bad.Count) { throw ($bad -join '; ') }
+          $during = @(Get-PcState)
+          'Lines that differ while the fixes are in place: {0}' -f @(Compare-Object $before $during).Count
           $n = $script:Core.Rollback.Count
           foreach ($id in $ids) { [void](Invoke-SecurityFix -Id $id) }
-          'Rollback entries after first apply: {0}, after second apply: {1}' -f $n, $script:Core.Rollback.Count
-          if ($script:Core.Rollback.Count -ne $n) { throw 'A second apply added rollback entries.' }
+          'Undo steps after the first apply: {0}, after the second: {1}' -f $n, $script:Core.Rollback.Count
+          if ($script:Core.Rollback.Count -ne $n) { throw 'A second apply added undo steps.' }
+          if (@(Compare-Object $during @(Get-PcState)).Count) { throw 'A second apply changed something.' }
+
           'Rollback script: {0} (owned by Administrators: {1})' -f $script:Core.RollbackFile, (Test-FolderOwnedBySystemOrAdmins $script:Core.RollbackFile)
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script:Core.RollbackFile
           'Rollback exit code: {0}' -f $LASTEXITCODE
-          foreach ($id in $ids) {
-            $after = [bool](Test-SecurityFixApplied -Id $id)
-            '{0}: before {1}, after rollback {2}' -f $id, $before[$id], $after
-            if ($after -ne $before[$id]) { throw "$id was not restored by the rollback script." }
+          $diff = @(Compare-Object $before @(Get-PcState))
+          $diff | ForEach-Object { '{0} {1}' -f $(if ($_.SideIndicator -eq '<=') { 'missing now:' } else { 'left behind:' }), $_.InputObject }
+          if ($diff.Count) { throw ('{0} line(s) differ from the start.' -f $diff.Count) }
+
+          # A fix that fails halfway: the audit settings are changed by the time
+          # this stand-in refuses the registry value that follows them.
+          $script:Core.Rollback.Clear()
+          & {
+            function Set-RegValueTracked { throw 'refused by the test' }
+            $r = Invoke-SecurityFix -Id 'LOG-AUDIT'
+            'A fix that fails halfway: {0}' -f $r.Message
+            if ($r.Success -or $r.Message -notlike '*Nothing was changed*') { throw 'The failed fix was not put back.' }
           }
+          if ($script:Core.Rollback.Count) { throw 'The failed fix left undo steps behind.' }
+          if (@(Compare-Object $before @(Get-PcState)).Count) { throw 'The failed fix left changes behind.' }
+          Write-Output ('::notice title=undo::{0} fixes applied, checked and undone together. All {1} lines read before and after are the same.' -f $ids.Count, $before.Count)
 
   sysmon:
     name: Sysmon enable and rollback on a real runner
@@ -353,7 +549,7 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Enable through the Security fix, check, roll back
         run: |
@@ -379,6 +575,38 @@ jobs:
           'After rollback: state {0}, service {1}' -f $s.State, $s.Service
           if ($s.Installed) { throw 'Sysmon is still installed after the rollback.' }
 
+  package:
+    name: Gallery package, installed for everybody and run
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build, publish to a local gallery, install, scan
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Build-Module.ps1
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
+          $feed = Join-Path $env:RUNNER_TEMP 'feed'
+          New-Item -ItemType Directory -Path $feed -Force | Out-Null
+          Register-PSRepository -Name Local -SourceLocation $feed -PublishLocation $feed -InstallationPolicy Trusted
+          Publish-Module -Path .\dist\Win11SecurityOptimizer -Repository Local -Force
+          Find-Module -Name Win11SecurityOptimizer -Repository Local | Format-List Name, Version, Author, Description, Tags, ProjectUri, LicenseUri
+          Install-Module -Name Win11SecurityOptimizer -Repository Local -Scope AllUsers -Force
+          $m = Get-Module -ListAvailable -Name Win11SecurityOptimizer
+          'Installed {0} in {1}' -f $m.Version, $m.ModuleBase
+          $r = Invoke-W11SecurityScan -Verbose
+          '{0} security results, score {1}, tool version {2}' -f @($r.Security).Count, $r.Score.Score, $r.Version
+          if (@($r.Security).Count -lt 30) { throw 'The scan returned too little.' }
+          $folder = @($r.Security | Where-Object { $_.Id -eq 'TOOL-FOLDER' })[0]
+          'Only administrators can change the installed copy: {0} ({1})' -f $folder.Status, $folder.Observed
+          if ($folder.Status -ne 'Pass') { throw 'The copy installed for everybody can be changed without administrator rights.' }
+          if (@(Get-W11FrameworkMap).Count -ne 40) { throw 'The framework map is incomplete.' }
+          # The scan ends with 1 when it finds something, as it does on this PC.
+          exit 0
+
   reporting:
     name: Headless scan, report and evidence pack on a real runner
     runs-on: windows-latest
@@ -386,19 +614,26 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Scan.ps1, HTML report, evidence pack
         run: |
           $ErrorActionPreference = 'Stop'
           $json = Join-Path $env:RUNNER_TEMP 'scan.json'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson $json -Deep
+          $page = Join-Path $env:RUNNER_TEMP 'scan.html'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Scan.ps1 -OutJson $json -OutHtml $page -Deep
           $code = $LASTEXITCODE
           'Scan.ps1 exit code: {0}' -f $code
           if ($code -eq 3) { throw 'Scan.ps1 reported an error.' }
           $j = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
           'JSON: {0} security findings, {1} investigate cards, recorded exit code {2}, score {3}' -f @($j.Security).Count, @($j.Investigate).Count, $j.ExitCode, $j.Score.Score
           if ([int]$j.ExitCode -ne $code) { throw 'The exit code does not match the JSON.' }
+          $bare = @($j.Security | Where-Object { -not $_.Frameworks -and $_.Id -notin @('TOOL-FOLDER', 'DEF-000') })
+          if ($bare.Count -gt 0) { throw ('No framework numbers on: {0}' -f (@($bare | ForEach-Object { $_.Id }) -join ', ')) }
+          foreach ($r in @($j.Requirements)) { '  {0} {1}: {2} of {3} passed, open: {4}' -f $r.Requirement, $r.Title, $r.Passed, $r.Checks, (@($r.Open) -join '; ') }
+          if (@($j.Requirements).Count -lt 10) { throw 'The summary by requirement is missing.' }
+          $text = Get-Content -LiteralPath $page -Raw
+          if ($text -notmatch 'By NIST SP 800-171 requirement' -or $text -match '<script') { throw 'The HTML report is not as expected.' }
           . .\src\SecurityCore.ps1
           Initialize-Core | Out-Null
           $html = New-HtmlReport -SecurityFindings @($j.Security) -DfirCards @($j.Investigate) -Tools @(Get-InstalledToolSummary) -MachineName $env:COMPUTERNAME
@@ -415,3 +650,10 @@ jobs:
           'Manifest verified for {0} files: {1}' -f @($m.Files).Count, ((@($m.Files) | ForEach-Object { $_.Path }) -join ', ')
           'Staging removed: {0}' -f (@(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Win11SecurityOptimizer\evidence') -Directory -Filter 'stage_*' -ErrorAction SilentlyContinue).Count -eq 0)
           'Base tree owned by Administrators/SYSTEM: {0}' -f (Test-TreeOwnership -Root (Join-Path $env:ProgramData 'Win11SecurityOptimizer'))
+
+      - name: Keep the sample report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-report
+          path: ${{ runner.temp }}\scan.html
+          if-no-files-found: error
