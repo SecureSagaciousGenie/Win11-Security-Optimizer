@@ -4,7 +4,7 @@ Author: Ahmad Shaukat
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-31
 
 ### Security
 - An elevated run no longer trusts what a normal program can set. Up to 1.2.0 it
