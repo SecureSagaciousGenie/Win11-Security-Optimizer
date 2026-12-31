@@ -528,6 +528,18 @@ jobs:
           $diff = @(Compare-Object $before @(Get-PcState))
           $diff | ForEach-Object { '{0} {1}' -f $(if ($_.SideIndicator -eq '<=') { 'missing now:' } else { 'left behind:' }), $_.InputObject }
           if ($diff.Count) { throw ('{0} line(s) differ from the start.' -f $diff.Count) }
+
+          # A fix that fails halfway: the audit settings are changed by the time
+          # this stand-in refuses the registry value that follows them.
+          $script:Core.Rollback.Clear()
+          & {
+            function Set-RegValueTracked { throw 'refused by the test' }
+            $r = Invoke-SecurityFix -Id 'LOG-AUDIT'
+            'A fix that fails halfway: {0}' -f $r.Message
+            if ($r.Success -or $r.Message -notlike '*Nothing was changed*') { throw 'The failed fix was not put back.' }
+          }
+          if ($script:Core.Rollback.Count) { throw 'The failed fix left undo steps behind.' }
+          if (@(Compare-Object $before @(Get-PcState)).Count) { throw 'The failed fix left changes behind.' }
           Write-Output ('::notice title=undo::{0} fixes applied, checked and undone together. All {1} lines read before and after are the same.' -f $ids.Count, $before.Count)
 
   sysmon:

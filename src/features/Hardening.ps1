@@ -132,8 +132,8 @@ function Get-PsV2Finding {
 function Invoke-PsV2Fix {
     $state = Get-PsV2State
     if ($state -eq 'Absent' -or $state -like 'Disabled*') { return }
-    Disable-WindowsOptionalFeature -Online -FeatureName $script:PsV2Feature -NoRestart -ErrorAction Stop | Out-Null
     Add-RollbackCommand ("Enable-WindowsOptionalFeature -Online -FeatureName '{0}' -All -NoRestart | Out-Null" -f $script:PsV2Feature) 'Re-enable Windows PowerShell 2.0'
+    Disable-WindowsOptionalFeature -Online -FeatureName $script:PsV2Feature -NoRestart -ErrorAction Stop | Out-Null
     Add-ChangeRecord 'Disabled the Windows PowerShell 2.0 feature (restart may be needed)'
 }
 function Test-PsV2Applied {
@@ -227,14 +227,14 @@ function Invoke-SmbSignFix {
     $st = Get-SmbSigningState
     if (-not $st.Server) {
         $undo = Get-SmbSignUndo -Side Server
-        Set-SmbServerConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
         Add-RollbackCommand $undo 'Restore SMB server signing to not required'
+        Set-SmbServerConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
         Add-ChangeRecord 'Required SMB signing on the SMB server'
     }
     if (-not $st.Client) {
         $undo = Get-SmbSignUndo -Side Client
-        Set-SmbClientConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
         Add-RollbackCommand $undo 'Restore SMB client signing to not required'
+        Set-SmbClientConfiguration -RequireSecuritySignature $true -Force -ErrorAction Stop
         Add-ChangeRecord 'Required SMB signing on the SMB client'
     }
 }

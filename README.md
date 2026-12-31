@@ -118,8 +118,9 @@ Outbound traffic happens only for features you opt into:
    it on.
 3. **Backup before every registry change.** The previous value is saved to a
    JSON backup.
-4. **Rollback script.** Each change adds its own undo step to `Rollback_*.ps1`.
-   It puts back what was there, not a default. On every change to the scripts a
+4. **Rollback script.** Each undo step is in `Rollback_*.ps1` before its setting
+   changes, and it puts back what was there, not a default. A fix that fails
+   halfway is put back at once. On every change to the scripts a
    real Windows machine gets 30 of the 34 fixes at once, undoes them and compares
    the registry, Defender, the firewall, the audit policy and the logs.
 5. **Verify after apply.** Each fix is read back to confirm it took effect.

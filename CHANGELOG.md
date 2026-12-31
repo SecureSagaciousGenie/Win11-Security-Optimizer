@@ -51,6 +51,9 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   change; other changes are undone by the rollback script.
 
 ### Fixed
+- The undo step is on disk before a setting changes. It used to be written
+  afterwards, and not at all when a fix failed halfway. Such a fix is now put
+  back at once.
 - Undo steps put back what was there. For Defender real-time, cloud and PUA
   protection, the firewall, SMBv1 and the Windows Update service they always
   switched the setting off, whatever it had been before, and a fix applied twice
@@ -69,6 +72,8 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   contrast of every text on every page.
 - A check no longer ends in "Could not read" when its registry key exists but
   holds no values.
+- The note left for a removed app holds a command that brings it back. The path
+  in it was empty.
 - **Open Backup Folder** opens the folder the backups are really in.
 - `Start.bat` keeps Windows line endings in the zip. With the wrong ones cmd.exe
   can miss a label.

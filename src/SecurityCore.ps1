@@ -260,12 +260,12 @@ function Backup-RegValue {
         $val = ConvertTo-PsLiteral $current
         $cmd = "if (-not (Test-Path $qPath)) { New-Item -Path $qPath -Force | Out-Null }`r`nNew-ItemProperty -Path $qPath -Name $qName -Value $val -PropertyType $Type -Force | Out-Null"
     } else {
-        $cmd = "if (Test-Path $qPath) { Remove-ItemProperty -Path $qPath -Name $qName -ErrorAction SilentlyContinue }"
+        $cmd = "if (Test-Path $qPath) { if ((Get-Item -Path $qPath).GetValueNames() -contains $qName) { Remove-ItemProperty -Path $qPath -Name $qName } }"
         # Keys this fix has to create go again too, as long as nothing else moved in.
         $new = @(Get-MissingRegKey -Path $Path | ForEach-Object { ConvertTo-PsSingleQuoted $_ })
-        if ($new.Count -gt 0) { $cmd += "`r`nforeach (`$k in $($new -join ', ')) { `$i = Get-Item -LiteralPath `$k -ErrorAction SilentlyContinue; if (`$i -and `$i.ValueCount -eq 0 -and `$i.SubKeyCount -eq 0) { Remove-Item -LiteralPath `$k } }" }
+        if ($new.Count -gt 0) { $cmd += "`r`nforeach (`$k in $($new -join ', ')) { if (Test-Path -LiteralPath `$k) { `$i = Get-Item -LiteralPath `$k; if (`$i.ValueCount -eq 0 -and `$i.SubKeyCount -eq 0) { Remove-Item -LiteralPath `$k } } }" }
     }
-    [void]$script:Core.Rollback.Add("# Restore $Path\$Name`r`n$cmd")
+    Add-RollbackCommand $cmd "Restore $Path\$Name"
 }
 
 function Set-RegValueTracked {
@@ -280,11 +280,41 @@ function Set-RegValueTracked {
 }
 
 function Add-RollbackCommand {
+    <# Call it BEFORE the change. The step is on disk when this returns, so a
+       change never exists without it. If it cannot be written, this throws and
+       the setting stays as it is. #>
     param([string]$Command, [string]$Comment = '')
     # Control characters are stripped from the comment so a crafted value name
     # containing CR/LF cannot break out of the comment onto a live code line.
     $block = if ($Comment) { "# $(ConvertTo-SafeComment $Comment)`r`n$Command" } else { $Command }
     [void]$script:Core.Rollback.Add($block)
+    try { Save-RollbackArtifacts -Quiet } catch { $script:Core.Rollback.RemoveAt($script:Core.Rollback.Count - 1); throw }
+}
+
+function Undo-PartialChange {
+    <# A fix that stopped halfway is put back at once, newest step first. Steps
+       that worked leave the rollback script; one that did not stays in it.
+       Returns the number that stayed. #>
+    param([Parameter(Mandatory)][int]$From, [Parameter(Mandatory)][int]$ChangesFrom)
+    $steps = @($script:Core.Rollback.GetRange($From, $script:Core.Rollback.Count - $From).ToArray())
+    $left = @()
+    for ($i = $steps.Count - 1; $i -ge 0; $i--) {
+        $last = if ($Error.Count) { $Error[0] } else { $null }
+        try {
+            & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'`r`n" + $steps[$i])) | Out-Null
+            # Many steps keep quiet about errors, so look for one.
+            if ($Error.Count -and -not [object]::ReferenceEquals($Error[0], $last)) { throw $Error[0] }
+            if ($steps[$i] -match '\.exe' -and $LASTEXITCODE) { throw ('exit code {0}' -f $LASTEXITCODE) }
+        } catch {
+            Write-CoreLog -Message ("An undo step failed and stays in the rollback script: {0}" -f $_.Exception.Message) -Level ERROR
+            $left = @($steps[$i]) + $left
+        }
+    }
+    $script:Core.Rollback.RemoveRange($From, $steps.Count)
+    foreach ($s in $left) { [void]$script:Core.Rollback.Add($s) }
+    if ($left.Count -eq 0 -and $script:Core.Changes.Count -gt $ChangesFrom) { $script:Core.Changes.RemoveRange($ChangesFrom, $script:Core.Changes.Count - $ChangesFrom) }
+    try { Save-RollbackArtifacts -Quiet } catch { Write-CoreLog -Message ("The rollback script could not be written: {0}" -f $_.Exception.Message) -Level ERROR }
+    return $left.Count
 }
 
 function Add-ChangeRecord {
@@ -294,7 +324,12 @@ function Add-ChangeRecord {
 }
 
 function Save-RollbackArtifacts {
-    if ($script:Core.Rollback.Count -eq 0) { return }
+    param([switch]$Quiet)
+    if ($script:Core.Rollback.Count -eq 0) {
+        # Nothing to undo any more, so an earlier script must not stay behind.
+        if (Test-Path -LiteralPath $script:Core.RollbackFile) { Remove-Item -LiteralPath $script:Core.RollbackFile -Force }
+        return
+    }
     $header = @"
 <#
     AUTO-GENERATED ROLLBACK SCRIPT
@@ -319,7 +354,7 @@ Write-Host 'Rolling back Windows 11 Security Optimizer changes...' -ForegroundCo
     } catch {
         Write-CoreLog -Message ("Backup file {0} could not be written: {1}" -f $script:Core.BackupFile, $_.Exception.Message) -Level WARN
     }
-    Write-CoreLog -Message ("Rollback script written: {0}" -f $script:Core.RollbackFile) -Level OK
+    if (-not $Quiet) { Write-CoreLog -Message ("Rollback script written: {0}" -f $script:Core.RollbackFile) -Level OK }
 }
 
 function New-SystemRestorePointOnce {
@@ -637,9 +672,9 @@ function Enable-FirewallProfileTracked {
     param([Parameter(Mandatory)][ValidateSet('Domain', 'Private', 'Public')][string]$Name)
     $was = [string](Get-NetFirewallProfile -Profile $Name -ErrorAction Stop).Enabled
     if ($was -eq 'True') { return }
-    Set-NetFirewallProfile -Profile $Name -Enabled True -ErrorAction Stop
     $back = if ($was -eq 'NotConfigured') { 'NotConfigured' } else { 'False' }
     Add-RollbackCommand ("Set-NetFirewallProfile -Profile {0} -Enabled {1}" -f $Name, $back) ("Turn the {0} firewall off again, as it was" -f $Name)
+    Set-NetFirewallProfile -Profile $Name -Enabled True -ErrorAction Stop
     Add-ChangeRecord ("Enabled {0} firewall" -f $Name)
 }
 
@@ -650,23 +685,23 @@ function Get-SecurityFixAction {
     switch ($Id) {
         'DEF-RTP'   { return {
                         $off = [bool](Get-MpPreference -ErrorAction Stop).DisableRealtimeMonitoring
+                        if ($off) { Add-RollbackCommand 'Set-MpPreference -DisableRealtimeMonitoring $true' 'Turn real-time protection off again, as it was' }
                         Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
                         # Defender takes a few seconds to start watching. Without the wait
                         # the check that follows reports a fix that worked as failed.
                         for ($i = 0; $i -lt 30 -and -not [bool](Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep -Milliseconds 500 }
-                        if ($off) { Add-RollbackCommand 'Set-MpPreference -DisableRealtimeMonitoring $true' 'Turn real-time protection off again, as it was' }
                         Add-ChangeRecord 'Enabled Defender real-time protection' } }
         'DEF-CLOUD' { return {
                         $was = Get-MpPreference -ErrorAction Stop
                         $maps = [int]$was.MAPSReporting; $send = [int]$was.SubmitSamplesConsent
+                        Add-RollbackCommand ("Set-MpPreference -MAPSReporting {0} -ErrorAction SilentlyContinue`r`nSet-MpPreference -SubmitSamplesConsent {1} -ErrorAction SilentlyContinue" -f $maps, $send) 'Restore cloud protection and sample submission'
                         Set-MpPreference -MAPSReporting Advanced -ErrorAction Stop
                         Set-MpPreference -SubmitSamplesConsent SendSafeSamples -ErrorAction SilentlyContinue
-                        Add-RollbackCommand ("Set-MpPreference -MAPSReporting {0} -ErrorAction SilentlyContinue`r`nSet-MpPreference -SubmitSamplesConsent {1} -ErrorAction SilentlyContinue" -f $maps, $send) 'Restore cloud protection and sample submission'
                         Add-ChangeRecord 'Enabled cloud-delivered protection and set SubmitSamplesConsent=SendSafeSamples (auto-sends files Defender deems safe to Microsoft)' } }
         'DEF-PUA'   { return {
                         $was = [int](Get-MpPreference -ErrorAction Stop).PUAProtection
-                        Set-MpPreference -PUAProtection Enabled -ErrorAction Stop
                         Add-RollbackCommand ("Set-MpPreference -PUAProtection {0}" -f $was) 'Restore PUA protection'
+                        Set-MpPreference -PUAProtection Enabled -ErrorAction Stop
                         Add-ChangeRecord 'Enabled PUA protection' } }
         'DEF-SIG'   { return { Update-MpSignature -ErrorAction Stop; Add-ChangeRecord 'Updated Defender signatures' } }
         'DEF-ASR'   { return {
@@ -687,8 +722,8 @@ function Get-SecurityFixAction {
         'SMB1'       { return {
                         $state = [string](Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop).State
                         if ($state -notin @('Enabled', 'EnablePending')) { return }
-                        Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null
                         Add-RollbackCommand 'Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart' 'Turn SMBv1 on again, as it was'
+                        Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null
                         Add-ChangeRecord 'Disabled SMBv1 (restart may be needed)' } }
         'LLMNR'      { return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -Name 'EnableMulticast' -Value 0 -Type DWord } }
         'AUTORUN'    { return { Set-RegValueTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name 'NoDriveTypeAutoRun' -Value 255 -Type DWord } }
@@ -698,14 +733,14 @@ function Get-SecurityFixAction {
                         $sid = [string]$g.SID.Value
                         if ($sid -notmatch '^S-1-5-21-\d+-\d+-\d+-501$') { throw ("Unexpected Guest SID '{0}'." -f (ConvertTo-SafeComment $sid)) }
                         if (-not $g.Enabled) { return }
-                        Disable-LocalUser -SID $sid -ErrorAction Stop
                         # The SID matched the strict pattern above, so it is safe to embed.
                         Add-RollbackCommand ("Enable-LocalUser -SID '{0}'" -f $sid) 'Re-enable Guest'
+                        Disable-LocalUser -SID $sid -ErrorAction Stop
                         Add-ChangeRecord 'Disabled Guest account' } }
         'WU-SVC'     { return {
                         if ([string](Get-Service -Name wuauserv -ErrorAction Stop).StartType -ne 'Disabled') { return }
-                        Set-Service -Name wuauserv -StartupType Manual -ErrorAction Stop
                         Add-RollbackCommand 'Set-Service -Name wuauserv -StartupType Disabled' 'Disable the Windows Update service again, as it was'
+                        Set-Service -Name wuauserv -StartupType Manual -ErrorAction Stop
                         Add-ChangeRecord 'Set Windows Update to Manual' } }
         'HVCI'       { return { Set-RegValueTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name 'Enabled' -Value 1 -Type DWord } }
         'RDP-ENABLED'{ return { Set-RegValueTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 1 -Type DWord } }
@@ -722,6 +757,7 @@ function Invoke-SecurityFix {
     param([Parameter(Mandatory)][string]$Id)
     $action = Get-SecurityFixAction -Id $Id
     if (-not $action) { return [pscustomobject]@{ Success=$false; Message="No fix available for $Id"; Verified=$false } }
+    $from = $script:Core.Rollback.Count; $changesFrom = $script:Core.Changes.Count
     try {
         # In place already: change nothing and write no undo step. An undo step for
         # a change that was not made could leave the PC weaker than it was.
@@ -736,8 +772,12 @@ function Invoke-SecurityFix {
         Write-CoreLog -Message ("Applied security fix {0} (verified={1})" -f $Id, $verified) -Level OK
         return [pscustomobject]@{ Success=$true; Message="Applied."; Verified=$verified }
     } catch {
-        Write-CoreLog -Message ("Security fix {0} failed: {1}" -f $Id, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message; Verified=$false }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Security fix {0} failed: {1}" -f $Id, $why) -Level ERROR
+        if ($script:Core.Rollback.Count -gt $from) {
+            $why += $(if ((Undo-PartialChange -From $from -ChangesFrom $changesFrom) -eq 0) { ' Nothing was changed.' } else { ' Part of it could not be put back; the rollback script will.' })
+        }
+        return [pscustomobject]@{ Success=$false; Message=$why; Verified=$false }
     }
 }
 
@@ -906,15 +946,18 @@ function Remove-DebloatApp {
     }
     $label = if ($FriendlyName) { $FriendlyName } else { $AppxName }
     $removedAny = $false
-    $familyNames = @()
+    $from = $script:Core.Rollback.Count
     try {
         $pkgs = @(Get-AppxPackage -Name $AppxName -ErrorAction SilentlyContinue) | Where-Object {
             # second guard: skip any protected package caught by a broad wildcard
             $n = $_.Name
             -not ($protected | Where-Object { $n -like "$_*" })
         }
+        $fam = (@($pkgs | ForEach-Object { $_.PackageFamilyName }) | Select-Object -Unique) -join ', '
+        if (@($pkgs).Count -gt 0) {
+            Add-RollbackCommand -Command "# To reinstall '$label', open Microsoft Store and search for it, or run (if the package is still staged):`r`n# Get-AppxPackage -AllUsers -Name '$AppxName' | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register ""`$(`$_.InstallLocation)\AppXManifest.xml"" }" -Comment "Reinstall note for $label (families: $fam)"
+        }
         foreach ($pkg in $pkgs) {
-            $familyNames += $pkg.PackageFamilyName
             Remove-AppxPackage -Package $pkg.PackageFullName -ErrorAction Stop
             $removedAny = $true
         }
@@ -927,8 +970,6 @@ function Remove-DebloatApp {
         } catch { }
 
         if ($removedAny) {
-            $fam = ($familyNames | Select-Object -Unique) -join ', '
-            Add-RollbackCommand -Command "# To reinstall '$label', open Microsoft Store and search for it, or run (if the package is still staged):`r`n# Get-AppxPackage -AllUsers -Name '$AppxName' | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register ""$($_.InstallLocation)\AppXManifest.xml"" }" -Comment "Reinstall note for $label (families: $fam)"
             Add-ChangeRecord -Description ("Removed app '{0}' ({1})" -f $label, $fam)
             Save-RollbackArtifacts
             return [pscustomobject]@{ Success=$true; Message=("Removed {0}." -f $label) }
@@ -936,8 +977,10 @@ function Remove-DebloatApp {
             return [pscustomobject]@{ Success=$false; Message=("{0} was not installed." -f $label) }
         }
     } catch {
-        Write-CoreLog -Message ("Remove app '{0}' failed: {1}" -f $label, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Remove app '{0}' failed: {1}" -f $label, $why) -Level ERROR
+        if (-not $removedAny -and $script:Core.Rollback.Count -gt $from) { $script:Core.Rollback.RemoveRange($from, $script:Core.Rollback.Count - $from); Save-RollbackArtifacts -Quiet }
+        return [pscustomobject]@{ Success=$false; Message=$why }
     }
 }
 
@@ -1129,6 +1172,7 @@ function Set-StartupItemState {
         [string]$Command,
         [string]$ValueType = 'String'   # preserve REG_EXPAND_SZ when applicable
     )
+    $from = $script:Core.Rollback.Count; $changesFrom = $script:Core.Changes.Count
     try {
         Assert-SafeToChange
         $qLoc  = ConvertTo-PsSingleQuoted $Location
@@ -1140,23 +1184,22 @@ function Set-StartupItemState {
             if ($Enable) {
                 # move back from disabled store
                 $v = Get-RegValue -Path $disabledPath -Name $Name
-                if ($v -ne $null) {
-                    if (-not (Test-Path $Location)) { New-Item -Path $Location -Force | Out-Null }
-                    New-ItemProperty -Path $Location -Name $Name -Value $v -PropertyType $propType -Force | Out-Null
-                    Remove-ItemProperty -Path $disabledPath -Name $Name -ErrorAction SilentlyContinue
-                }
-                Add-ChangeRecord "Re-enabled startup entry '$Name'"
+                if ($null -eq $v) { throw ("'{0}' is not in the list of switched-off entries any more." -f $Name) }
                 $qVal = ConvertTo-PsSingleQuoted ([string]$v)
                 Add-RollbackCommand ("if (-not (Test-Path $qDis)) { New-Item -Path $qDis -Force | Out-Null }`r`nNew-ItemProperty -Path $qDis -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qLoc -Name $qName -ErrorAction SilentlyContinue") "Re-disable startup '$Name'"
+                if (-not (Test-Path $Location)) { New-Item -Path $Location -Force | Out-Null }
+                New-ItemProperty -Path $Location -Name $Name -Value $v -PropertyType $propType -Force | Out-Null
+                Remove-ItemProperty -Path $disabledPath -Name $Name -ErrorAction SilentlyContinue
+                Add-ChangeRecord "Re-enabled startup entry '$Name'"
             } else {
                 $cur = Get-RegValue -Path $Location -Name $Name
                 if ($cur -eq $null -and $Command) { $cur = $Command }
+                $qVal = ConvertTo-PsSingleQuoted ([string]$cur)
+                Add-RollbackCommand ("if (-not (Test-Path $qLoc)) { New-Item -Path $qLoc -Force | Out-Null }`r`nNew-ItemProperty -Path $qLoc -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qDis -Name $qName -ErrorAction SilentlyContinue") "Re-enable startup '$Name'"
                 if (-not (Test-Path $disabledPath)) { New-Item -Path $disabledPath -Force | Out-Null }
                 New-ItemProperty -Path $disabledPath -Name $Name -Value $cur -PropertyType $propType -Force | Out-Null
                 Remove-ItemProperty -Path $Location -Name $Name -ErrorAction SilentlyContinue
                 Add-ChangeRecord "Disabled startup entry '$Name'"
-                $qVal = ConvertTo-PsSingleQuoted ([string]$cur)
-                Add-RollbackCommand ("if (-not (Test-Path $qLoc)) { New-Item -Path $qLoc -Force | Out-Null }`r`nNew-ItemProperty -Path $qLoc -Name $qName -Value $qVal -PropertyType $propType -Force | Out-Null`r`nRemove-ItemProperty -Path $qDis -Name $qName -ErrorAction SilentlyContinue") "Re-enable startup '$Name'"
             }
         } else {
             # StartupFolder
@@ -1167,20 +1210,22 @@ function Set-StartupItemState {
             $qLnkName = ConvertTo-PsSingleQuoted ($Name + '.lnk')
             $qDisName = ConvertTo-PsSingleQuoted ($Name + '.lnk.disabled')
             if ($Enable) {
+                Add-RollbackCommand ("Rename-Item -Path $qLnk -NewName $qDisName -Force -ErrorAction SilentlyContinue") "Re-disable '$Name'"
                 if (Test-Path $dis) { Rename-Item -Path $dis -NewName ($Name + '.lnk') -Force }
                 Add-ChangeRecord "Re-enabled startup shortcut '$Name'"
-                Add-RollbackCommand ("Rename-Item -Path $qLnk -NewName $qDisName -Force -ErrorAction SilentlyContinue") "Re-disable '$Name'"
             } else {
+                Add-RollbackCommand ("Rename-Item -Path $qDisLnk -NewName $qLnkName -Force -ErrorAction SilentlyContinue") "Re-enable '$Name'"
                 if (Test-Path $lnk) { Rename-Item -Path $lnk -NewName ($Name + '.lnk.disabled') -Force }
                 Add-ChangeRecord "Disabled startup shortcut '$Name'"
-                Add-RollbackCommand ("Rename-Item -Path $qDisLnk -NewName $qLnkName -Force -ErrorAction SilentlyContinue") "Re-enable '$Name'"
             }
         }
         Save-RollbackArtifacts
         return [pscustomobject]@{ Success=$true; Message=$(if($Enable){'Enabled.'}else{'Disabled.'}) }
     } catch {
-        Write-CoreLog -Message ("Set-StartupItemState '{0}' failed: {1}" -f $Name, $_.Exception.Message) -Level ERROR
-        return [pscustomobject]@{ Success=$false; Message=$_.Exception.Message }
+        $why = $_.Exception.Message
+        Write-CoreLog -Message ("Set-StartupItemState '{0}' failed: {1}" -f $Name, $why) -Level ERROR
+        if ($script:Core.Rollback.Count -gt $from) { [void](Undo-PartialChange -From $from -ChangesFrom $changesFrom) }
+        return [pscustomobject]@{ Success=$false; Message=$why }
     }
 }
 

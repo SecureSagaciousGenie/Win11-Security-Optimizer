@@ -70,7 +70,6 @@ function Add-AsrRuleTracked {
        list. Rule IDs and actions only, so nothing in it can carry code. #>
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Rule)
     $before = Get-AsrRuleState
-    foreach ($id in $Rule.Keys) { Add-MpPreference -AttackSurfaceReductionRules_Ids $id -AttackSurfaceReductionRules_Actions $Rule[$id] -ErrorAction Stop }
     $names = @{ 0 = 'Disabled'; 1 = 'Enabled'; 2 = 'AuditMode'; 6 = 'Warn' }
     $undo = New-Object System.Collections.ArrayList
     foreach ($id in $Rule.Keys) {
@@ -80,6 +79,7 @@ function Add-AsrRuleTracked {
         } else { [void]$undo.Add("Remove-MpPreference -AttackSurfaceReductionRules_Ids '$id' -ErrorAction SilentlyContinue") }
     }
     Add-RollbackCommand (@($undo.ToArray()) -join "`r`n") 'Restore these attack surface reduction rules'
+    foreach ($id in $Rule.Keys) { Add-MpPreference -AttackSurfaceReductionRules_Ids $id -AttackSurfaceReductionRules_Actions $Rule[$id] -ErrorAction Stop }
 }
 function Invoke-AsrCisFix {
     $missing = @(Get-MissingAsrRule -Current (Get-AsrRuleState))

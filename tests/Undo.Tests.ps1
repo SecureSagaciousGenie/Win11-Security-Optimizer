@@ -151,6 +151,94 @@ Describe 'Undo' {
         Test-SecurityFixApplied -Id 'SMB1' | Should -BeFalse
     }
 
+    Describe 'Undo first, then change' {
+        BeforeEach {
+            # What is on disk at the moment something changes.
+            $script:OnDisk = 0; $script:Seen = @()
+            Mock Save-RollbackArtifacts { $script:OnDisk = $script:Core.Rollback.Count }
+            Mock Get-SmbServerConfiguration { [pscustomobject]@{ RequireSecuritySignature = $script:Pc.SmbServer } }
+            Mock Get-SmbClientConfiguration { [pscustomobject]@{ RequireSecuritySignature = $script:Pc.SmbClient } }
+            Mock Set-SmbServerConfiguration { $script:Seen += $script:OnDisk; $script:Pc.SmbServer = [bool]$RequireSecuritySignature }
+            Mock Set-SmbClientConfiguration { $script:Seen += $script:OnDisk; $script:Pc.SmbClient = [bool]$RequireSecuritySignature }
+            Mock Get-RegValue { 0 }
+            $script:Pc.SmbServer = $false; $script:Pc.SmbClient = $false
+        }
+        It 'has the undo step of <Id> on disk before anything changes' -ForEach @(
+            @{ Id = 'DEF-RTP'; Command = 'Set-MpPreference' }, @{ Id = 'DEF-CLOUD'; Command = 'Set-MpPreference' }, @{ Id = 'DEF-PUA'; Command = 'Set-MpPreference' }, @{ Id = 'DEF-ASR'; Command = 'Add-MpPreference' },
+            @{ Id = 'FW-Public'; Command = 'Set-NetFirewallProfile' }, @{ Id = 'SMB1'; Command = 'Disable-WindowsOptionalFeature' }, @{ Id = 'WU-SVC'; Command = 'Set-Service' }
+        ) {
+            Mock $Command { $script:Seen += $script:OnDisk }
+            [void](Invoke-SecurityFix -Id $Id)
+            $script:Seen.Count | Should -BeGreaterThan 0
+            $script:Seen[0] | Should -Be 1
+        }
+        It 'has each step on disk before the change it belongs to' {
+            (Invoke-SecurityFix -Id 'SMB-SIGN').Success | Should -BeTrue
+            $script:Seen | Should -Be @(1, 2)
+        }
+        It 'changes nothing when the undo step cannot be written' {
+            Mock Save-RollbackArtifacts { throw 'The disk is full.' }
+            $r = Invoke-SecurityFix -Id 'SMB-SIGN'
+            $r.Success | Should -BeFalse
+            $r.Message | Should -Match 'The disk is full'
+            Should -Invoke Set-SmbServerConfiguration -ParameterFilter { $RequireSecuritySignature } -Times 0 -Exactly -Scope It
+        }
+        It 'puts everything back when a fix fails halfway' {
+            Mock Set-SmbClientConfiguration { throw 'Access denied.' } -ParameterFilter { $RequireSecuritySignature }
+            $r = Invoke-SecurityFix -Id 'SMB-SIGN'
+            $r.Success | Should -BeFalse
+            $r.Message | Should -Be 'Access denied. Nothing was changed.'
+            $script:Pc.SmbServer | Should -BeFalse
+            $script:Core.Rollback.Count | Should -Be 0
+            $script:Core.Changes.Count | Should -Be 0
+        }
+        It 'keeps the steps of earlier fixes when a later one fails' {
+            [void](Invoke-SecurityFix -Id 'DEF-PUA')
+            Mock Set-SmbServerConfiguration { throw 'Access denied.' } -ParameterFilter { $RequireSecuritySignature }
+            [void](Invoke-SecurityFix -Id 'SMB-SIGN')
+            $script:Core.Rollback.Count | Should -Be 1
+            $script:Core.Rollback[0] | Should -Match 'PUAProtection'
+            $script:Pc.PUAProtection | Should -Be 1
+        }
+        It 'keeps a step that could not be undone, and says so' {
+            Mock Set-SmbClientConfiguration { throw 'Access denied.' } -ParameterFilter { $RequireSecuritySignature }
+            Mock Set-SmbServerConfiguration { throw 'The service has stopped.' } -ParameterFilter { -not $RequireSecuritySignature }
+            $r = Invoke-SecurityFix -Id 'SMB-SIGN'
+            $r.Message | Should -Match 'could not be put back'
+            @($script:Core.Rollback | Where-Object { $_ -match 'Set-SmbServerConfiguration' }).Count | Should -Be 1
+            $script:OnDisk | Should -Be 1
+        }
+        It 'notices an undo step that fails without a word' {
+            [void]$script:Core.Rollback.Add("Get-Item -LiteralPath 'TestDrive:\nothing-here' -ErrorAction SilentlyContinue")
+            Undo-PartialChange -From 0 -ChangesFrom 0 | Should -Be 1
+            $script:Core.Rollback.Count | Should -Be 1
+        }
+    }
+
+    Describe 'Removed apps' {
+        BeforeAll {
+            foreach ($n in @('Get-AppxPackage', 'Remove-AppxPackage', 'Get-AppxProvisionedPackage', 'Remove-AppxProvisionedPackage')) {
+                if (-not (Get-Command $n -ErrorAction SilentlyContinue)) { Set-Item -Path "function:$n" -Value { [CmdletBinding()] param([string]$Name, [string]$Package, [switch]$Online, [string]$PackageName) } }
+            }
+            Mock Get-AppxPackage { [pscustomobject]@{ Name = 'Contoso.Game'; PackageFamilyName = 'Contoso.Game_x'; PackageFullName = 'Contoso.Game_1' } }
+            Mock Get-AppxProvisionedPackage { }
+        }
+        It 'leaves a note with a command that brings the app back' {
+            Mock Remove-AppxPackage { }
+            $r = Remove-DebloatApp -AppxName 'Contoso.Game' -FriendlyName 'Game'
+            $r.Success | Should -BeTrue -Because $r.Message
+            $script:Core.Rollback.Count | Should -Be 1
+            $note = $script:Core.Rollback[0]
+            $note | Should -Match ([regex]::Escape('-Register "$($_.InstallLocation)\AppXManifest.xml"'))
+            @($note -split "`r`n" | Where-Object { $_ -notmatch '^#' }) | Should -BeNullOrEmpty
+        }
+        It 'leaves no note when the app could not be removed' {
+            Mock Remove-AppxPackage { throw 'The app is in use.' }
+            (Remove-DebloatApp -AppxName 'Contoso.Game' -FriendlyName 'Game').Success | Should -BeFalse
+            $script:Core.Rollback.Count | Should -Be 0
+        }
+    }
+
     Describe 'Registry' {
         It 'writes a value back as the type it was' {
             ConvertTo-PsLiteral 5 | Should -Be '5'

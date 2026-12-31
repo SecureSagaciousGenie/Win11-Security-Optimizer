@@ -134,10 +134,10 @@ function Invoke-LogAuditFix {
     foreach ($s in $missing) {
         $old = [int]$now[$s.Guid]
         # Add what is missing. Never switch off something that is recorded today.
-        $r = Invoke-NativeCommand -FilePath 'auditpol.exe' -ArgumentList (Get-AuditArgument -Guid $s.Guid -Value ($old -bor $s.Want))
-        if ($r.ExitCode -ne 0) { throw ("auditpol could not change {0} (code {1}): {2}" -f $s.Name, $r.ExitCode, $r.Output) }
         $undo = @(Get-AuditArgument -Guid $s.Guid -Value $old | ForEach-Object { "'{0}'" -f $_ }) -join ' '
         Add-RollbackCommand ("& auditpol.exe {0} | Out-Null" -f $undo) ('Restore the audit setting {0}' -f $s.Name)
+        $r = Invoke-NativeCommand -FilePath 'auditpol.exe' -ArgumentList (Get-AuditArgument -Guid $s.Guid -Value ($old -bor $s.Want))
+        if ($r.ExitCode -ne 0) { throw ("auditpol could not change {0} (code {1}): {2}" -f $s.Name, $r.ExitCode, $r.Output) }
     }
     if (-not (Test-AuditOverride)) { Set-RegValueTracked -Path $script:LsaKey -Name 'SCENoApplyLegacyAuditPolicy' -Value 1 -Type DWord }
     if ($missing.Count -gt 0) { Add-ChangeRecord ("Turned on {0} audit setting(s): {1}" -f $missing.Count, (@($missing | ForEach-Object { $_.Name }) -join ', ')) }
@@ -208,9 +208,9 @@ function Get-LogSizeFinding {
 }
 function Invoke-LogSizeFix {
     foreach ($log in @(Get-SmallLog)) {
+        Add-RollbackCommand ("& wevtutil.exe sl '{0}' '/ms:{1}'" -f $log.Name, $log.Size) ('Restore the size of the {0} log' -f $log.Name)
         $r = Invoke-NativeCommand -FilePath 'wevtutil.exe' -ArgumentList @('sl', $log.Name, ('/ms:{0}' -f $log.Want))
         if ($r.ExitCode -ne 0) { throw ("wevtutil could not resize {0} (code {1}): {2}" -f $log.Name, $r.ExitCode, $r.Output) }
-        Add-RollbackCommand ("& wevtutil.exe sl '{0}' '/ms:{1}'" -f $log.Name, $log.Size) ('Restore the size of the {0} log' -f $log.Name)
         Add-ChangeRecord ("Raised the {0} log from {1:N0} to {2:N0} MB" -f $log.Name, ($log.Size / 1MB), ($log.Want / 1MB))
     }
 }
