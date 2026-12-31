@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Tool version
-      description: Shown under the name at the top left of the window
+      description: Shown at the bottom left of the window
     validations:
       required: true
   - type: input

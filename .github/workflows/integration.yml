@@ -211,6 +211,12 @@ jobs:
           if (-not $inst.Success) { throw $inst.Message }
           'Installed {0}' -f $inst.ExePath
 
+      - name: Give the window the room it has on a normal screen
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop | Out-Null } catch { 'Screen size not changed: {0}' -f $_.Exception.Message }
+          Add-Type -AssemblyName System.Windows.Forms
+          'Screen: {0}' -f [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+
       - name: Self-test drives every action a user takes after a scan
         timeout-minutes: 80
         env:
@@ -352,7 +358,7 @@ jobs:
           'Module path right after opening a runspace: ' + $env:PSModulePath
           Use-CleanEnvironment
           $ps = [powershell]::Create(); $ps.Runspace = $rs
-          [void]$ps.AddScript({ $env:PSModulePath; (Get-Command Get-MpPreference).ModuleName })
+          [void]$ps.AddScript({ $env:PSModulePath; (Get-Command Get-MpPreference).Module.ModuleBase })
           'Background runspace: ' + (@($ps.Invoke()) -join ' | ')
           'Module path: ' + $env:PSModulePath
           'Log: ' + $script:Core.LogFile
@@ -375,7 +381,7 @@ jobs:
           $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PWD\probe.ps1")
           $out
           'Scan findings: {0}' -f @((Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).Security).Count
-          foreach ($must in @('Background runspace: *| Defender', 'Compiled in the protected temp folder: 2', 'Temp folder removed: True', 'Next start trusts the folder: True')) {
+          foreach ($must in @(('Background runspace: *| ' + [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules\*'), 'Compiled in the protected temp folder: 2', 'Temp folder removed: True', 'Next start trusts the folder: True')) {
             if (@($out | Where-Object { $_ -like $must }).Count -eq 0) { throw "Missing: $must" }
           }
           foreach ($line in @($out | Where-Object { $_ -match '^(Log|Backups|Temp): ' })) { if ($line -notlike "*$real*") { throw "Outside the real data folder: $line" } }
@@ -530,6 +536,8 @@ jobs:
           'Only administrators can change the installed copy: {0} ({1})' -f $folder.Status, $folder.Observed
           if ($folder.Status -ne 'Pass') { throw 'The copy installed for everybody can be changed without administrator rights.' }
           if (@(Get-W11FrameworkMap).Count -ne 40) { throw 'The framework map is incomplete.' }
+          # The scan ends with 1 when it finds something, as it does on this PC.
+          exit 0
 
   reporting:
     name: Headless scan, report and evidence pack on a real runner

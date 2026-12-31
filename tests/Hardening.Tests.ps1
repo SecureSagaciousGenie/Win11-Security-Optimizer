@@ -51,6 +51,28 @@ Describe 'Credential-theft hardening' {
         }
     }
 
+    Describe 'Reading a registry value' {
+        It 'says the value is not set when the key exists but holds nothing' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { }
+            $r = Read-RegistryValue -Path 'HKLM:\SOFTWARE\Empty' -Name 'Anything'
+            $r.Exists | Should -BeFalse
+            $r.Value | Should -BeNullOrEmpty
+        }
+        It 'returns the value when it is there, and says so when it is not' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { [pscustomobject]@{ Enabled = 0 } }
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Enabled').Exists | Should -BeTrue
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Enabled').Value | Should -Be 0
+            (Read-RegistryValue -Path 'HKLM:\SOFTWARE\Some' -Name 'Other').Exists | Should -BeFalse
+        }
+        It 'throws when the key cannot be read, so that never looks like "not set"' {
+            Mock Test-Path { $true }
+            Mock Get-ItemProperty { throw 'Access denied' }
+            { Read-RegistryValue -Path 'HKLM:\SOFTWARE\Locked' -Name 'Enabled' } | Should -Throw '*Access denied*'
+        }
+    }
+
     Describe 'LSA-PPL' {
         It 'passes for RunAsPPL=<V>' -ForEach @(@{ V = 1 }, @{ V = 2 }) {
             Mock Read-RegistryValue { New-RegRead $true $V }

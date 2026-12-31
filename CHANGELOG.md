@@ -31,6 +31,8 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   in the report and in the JSON, with a summary by requirement.
   `docs/FRAMEWORK-MAPPING.md` lists them and says where a fix is weaker than CIS.
 - A check that tells you when normal programs can change this tool's own folder.
+- The dashboard shows what to fix first and the results by NIST SP 800-171
+  requirement.
 - `Scan.ps1 -OutHtml` writes the report without the window.
 - A PowerShell Gallery package with `Invoke-W11SecurityScan`,
   `Start-W11SecurityOptimizer` and `Get-W11FrameworkMap`. Not published yet.
@@ -49,6 +51,12 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   change; other changes are undone by the rollback script.
 
 ### Fixed
+- The window: status marks and severity labels have their colours again, card
+  titles are no longer black on black, rows have no light band over the text, the
+  **Fix** buttons are in view and long status lines wrap. A test now measures the
+  contrast of every text on every page.
+- A check no longer ends in "Could not read" when its registry key exists but
+  holds no values.
 - **Open Backup Folder** opens the folder the backups are really in.
 - `Start.bat` keeps Windows line endings in the zip. With the wrong ones cmd.exe
   can miss a label.

@@ -22,8 +22,9 @@ function Read-RegistryValue {
        when the key cannot be read, so "unreadable" never looks like "absent". #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Name)
     if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Exists = $false; Value = $null } }
+    # A key that exists but holds no values comes back as $null.
     $item = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop
-    if ($item.PSObject.Properties.Name -contains $Name) { return [pscustomobject]@{ Exists = $true; Value = $item.$Name } }
+    if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) { return [pscustomobject]@{ Exists = $true; Value = $item.$Name } }
     return [pscustomobject]@{ Exists = $false; Value = $null }
 }
 

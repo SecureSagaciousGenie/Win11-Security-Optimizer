@@ -85,7 +85,7 @@ $script:Xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Windows 11 Security Optimizer" Height="730" Width="1150"
-        WindowStartupLocation="CenterScreen" Background="#0E1117"
+        WindowStartupLocation="CenterScreen" Background="#0E1117" Foreground="#E6EDF3"
         FontFamily="Segoe UI" FontSize="13">
   <Window.Resources>
     <!-- palette -->
@@ -142,7 +142,7 @@ $script:Xaml = @'
 
     <!-- primary button -->
     <Style x:Key="Primary" TargetType="Button">
-      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="Background" Value="#1F6FEB"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Padding" Value="16,8,16,8"/>
@@ -155,7 +155,7 @@ $script:Xaml = @'
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#4C9AFF"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#1A5FCB"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Background" Value="#30363D"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -169,10 +169,77 @@ $script:Xaml = @'
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
     </Style>
 
+    <!-- scroll bars: dark, no arrow buttons -->
+    <Style x:Key="ScrollPage" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+      <Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border x:Name="t" Background="#3B4452" CornerRadius="4" Margin="2"/>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Background" Value="#5A6578"/></Trigger>
+              <Trigger Property="IsDragging" Value="True"><Setter TargetName="t" Property="Background" Value="#6E7B91"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <ControlTemplate x:Key="ScrollVertical" TargetType="ScrollBar">
+      <Border Background="{TemplateBinding Background}">
+        <Track x:Name="PART_Track" IsDirectionReversed="True">
+          <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource ScrollPage}"/></Track.DecreaseRepeatButton>
+          <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource ScrollPage}"/></Track.IncreaseRepeatButton>
+          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinHeight="28"/></Track.Thumb>
+        </Track>
+      </Border>
+    </ControlTemplate>
+    <ControlTemplate x:Key="ScrollHorizontal" TargetType="ScrollBar">
+      <Border Background="{TemplateBinding Background}">
+        <Track x:Name="PART_Track">
+          <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Style="{StaticResource ScrollPage}"/></Track.DecreaseRepeatButton>
+          <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Style="{StaticResource ScrollPage}"/></Track.IncreaseRepeatButton>
+          <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinWidth="28"/></Track.Thumb>
+        </Track>
+      </Border>
+    </ControlTemplate>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Width" Value="12"/>
+      <Setter Property="MinWidth" Value="12"/>
+      <Setter Property="Template" Value="{StaticResource ScrollVertical}"/>
+      <Style.Triggers>
+        <Trigger Property="Orientation" Value="Horizontal">
+          <Setter Property="Width" Value="Auto"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="Height" Value="12"/>
+          <Setter Property="MinHeight" Value="12"/>
+          <Setter Property="Template" Value="{StaticResource ScrollHorizontal}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
     <Style TargetType="ListView">
       <Setter Property="Background" Value="{StaticResource Panel}"/>
       <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListView">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" SnapsToDevicePixels="True">
+              <ScrollViewer Style="{DynamicResource {x:Static GridView.GridViewScrollViewerStyleKey}}" Focusable="False">
+                <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+              </ScrollViewer>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
     <Style TargetType="GridViewColumnHeader">
       <Setter Property="Background" Value="#1C2230"/>
@@ -181,13 +248,45 @@ $script:Xaml = @'
       <Setter Property="Padding" Value="10,8,10,8"/>
       <Setter Property="HorizontalContentAlignment" Value="Left"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="GridViewColumnHeader">
+            <Grid>
+              <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+              </Border>
+              <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right" Width="8" Cursor="SizeWE">
+                <Thumb.Template>
+                  <ControlTemplate TargetType="Thumb">
+                    <Border Background="Transparent"><Rectangle Width="1" HorizontalAlignment="Right" Fill="#2A3140" Margin="0,8,0,8"/></Border>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Role" Value="Padding"><Setter TargetName="PART_HeaderGripper" Property="Visibility" Value="Collapsed"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
+    <!-- Its own template: the one in Windows lays a light band over the row
+         under the mouse and hides the text there. -->
     <Style TargetType="ListViewItem">
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Padding" Value="4"/>
       <Setter Property="BorderBrush" Value="{StaticResource Stroke}"/>
       <Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListViewItem">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+              <GridViewRowPresenter VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
       <Style.Triggers>
         <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#243043"/></Trigger>
         <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1C2230"/></Trigger>
@@ -197,7 +296,6 @@ $script:Xaml = @'
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <Style TargetType="ScrollBar"><Setter Property="Background" Value="#0E1117"/></Style>
   </Window.Resources>
 
   <Grid>
@@ -262,13 +360,13 @@ $script:Xaml = @'
 
         <!-- DASHBOARD -->
         <Grid x:Name="PageDashboard">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,14">
             <Border Background="{StaticResource Panel}" CornerRadius="10" Margin="0,0,8,0" Padding="16">
               <StackPanel>
                 <TextBlock Text="SECURITY SCORE" Foreground="{StaticResource Muted}" FontSize="11"/>
                 <TextBlock x:Name="CardScore" Text="--" FontSize="34" FontWeight="Bold"/>
-                <TextBlock x:Name="CardGrade" Text="Run a scan" Foreground="{StaticResource Muted}" FontSize="12"/>
+                <TextBlock x:Name="CardGrade" Text="Run a scan" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
             <Border Background="{StaticResource Panel}" CornerRadius="10" Margin="8,0,8,0" Padding="16">
@@ -293,20 +391,64 @@ $script:Xaml = @'
               </StackPanel>
             </Border>
           </UniformGrid>
-          <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="20">
-            <StackPanel>
-              <TextBlock Text="Welcome" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
-              <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20">
-                This tool scans your Windows 11 PC and helps you (1) harden security settings, (2) remove
-                pre-installed bloat you don't use, (3) investigate whether anything looks compromised, and
-                (4) manage which apps launch at startup.<LineBreak/><LineBreak/>
-                Nothing on your PC is changed until you explicitly approve it. Before the first change this
-                tool creates a System Restore point and writes a rollback script, so every change can be undone.
-                Click "Run Full Scan" to begin.
-              </TextBlock>
-              <Button x:Name="BtnFullScan" Style="{StaticResource Primary}" Content="Run Full Scan" HorizontalAlignment="Left" Margin="0,16,0,0"/>
-            </StackPanel>
+          <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="20,16">
+            <DockPanel>
+              <Button x:Name="BtnFullScan" Style="{StaticResource Primary}" Content="Run Full Scan" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="24,0,0,0"/>
+              <StackPanel>
+                <TextBlock x:Name="WelcomeTitle" Text="Welcome" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <TextBlock x:Name="WelcomeText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20" Text="Checks and hardens this PC, looks for signs of compromise, removes apps you do not use and shows what starts with Windows. Scans only read. Nothing changes until you approve it, and every fix can be undone. Click Run Full Scan to begin."/>
+              </StackPanel>
+            </DockPanel>
           </Border>
+          <Grid x:Name="ResultPanels" Grid.Row="2" Visibility="Collapsed" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="20,16,10,12" Margin="0,0,8,0">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,10,8">
+                  <TextBlock Text="Fix these first" FontSize="15" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="FirstNote" Text="" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <ItemsControl x:Name="FirstList">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="0,0,10,10">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                          <TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold"/>
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Text="{Binding Name}" Foreground="#E6EDF3" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding NowText}" Foreground="#8B949E" FontSize="12" TextWrapping="Wrap"/>
+                          </StackPanel>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border Grid.Column="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="20,16,10,12" Margin="8,0,0,0">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,10,8">
+                  <TextBlock Text="By NIST SP 800-171 requirement" FontSize="15" FontWeight="SemiBold"/>
+                  <TextBlock Text="Checks passed on this PC. They support a requirement; they do not prove it is met." Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <ItemsControl x:Name="ReqList">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="0,0,10,7" ToolTip="{Binding OpenText}">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                          <TextBlock Text="{Binding Requirement}" Foreground="#E6EDF3" FontWeight="SemiBold"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Title}" Foreground="#8B949E" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                          <TextBlock Grid.Column="2" Text="{Binding CountText}" Foreground="{Binding CountBrush}" FontWeight="SemiBold"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+          </Grid>
         </Grid>
 
         <!-- SECURITY -->
@@ -319,22 +461,24 @@ $script:Xaml = @'
           </StackPanel>
           <ListView x:Name="SecList" Grid.Row="1">
             <ListView.View>
-              <GridView>
-                <GridViewColumn Header="" Width="34">
+              <GridView AllowsColumnReorder="False">
+                <GridViewColumn Header="" Width="36">
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding StatusIcon}" Foreground="{Binding StatusBrush}" FontWeight="Bold" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Check" Width="270">
+                <GridViewColumn Header="Check" Width="248">
                   <GridViewColumn.CellTemplate><DataTemplate><StackPanel>
                     <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding RefText}" TextWrapping="Wrap" FontSize="11" Foreground="#8B949E"/>
                   </StackPanel></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Severity" Width="80" DisplayMemberBinding="{Binding Severity}"/>
-                <GridViewColumn Header="Current" Width="190" DisplayMemberBinding="{Binding Observed}"/>
-                <GridViewColumn Header="Advice" Width="250">
-                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Advice}" ToolTip="{Binding Advice}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                <GridViewColumn Header="Severity" Width="78" DisplayMemberBinding="{Binding Severity}"/>
+                <GridViewColumn Header="Current" Width="170">
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Observed}" ToolTip="{Binding Observed}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Action" Width="90">
+                <GridViewColumn Header="Advice" Width="250">
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Advice}" ToolTip="{Binding Advice}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Action" Width="74">
                   <GridViewColumn.CellTemplate><DataTemplate>
                     <Button Content="Fix" Tag="{Binding Id}" Padding="12,4" Visibility="{Binding FixVis}"
                             Background="#21262D" Foreground="#E6EDF3" BorderThickness="0" Cursor="Hand"/>
@@ -356,17 +500,17 @@ $script:Xaml = @'
           </StackPanel>
           <ListView x:Name="BloatList" Grid.Row="1">
             <ListView.View>
-              <GridView>
-                <GridViewColumn Header="Remove" Width="64">
+              <GridView AllowsColumnReorder="False">
+                <GridViewColumn Header="Remove" Width="80">
                   <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="App" Width="220" DisplayMemberBinding="{Binding Name}"/>
+                <GridViewColumn Header="App" Width="180" DisplayMemberBinding="{Binding Name}"/>
                 <GridViewColumn Header="Category" Width="110" DisplayMemberBinding="{Binding Category}"/>
                 <GridViewColumn Header="Impact" Width="70" DisplayMemberBinding="{Binding Impact}"/>
-                <GridViewColumn Header="If removed" Width="230">
+                <GridViewColumn Header="If removed" Width="200">
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Risk}" TextWrapping="Wrap"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="What it is / why remove it" Width="330" >
+                <GridViewColumn Header="What it is / why remove it" Width="240">
                   <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="#8B949E"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
               </GridView>
@@ -381,17 +525,19 @@ $script:Xaml = @'
         <!-- INVESTIGATE / DFIR -->
         <Grid x:Name="PageInvestigate" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+          <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal">
             <Button x:Name="BtnDfirScan" Style="{StaticResource Primary}" Content="Investigate This PC"/>
             <Button x:Name="BtnDeepScan" Style="{StaticResource Ghost}" Content="+ Deep Scan (processes &amp; logs)" Margin="10,0,0,0"/>
             <Button x:Name="BtnProScan" Style="{StaticResource Ghost}" Content="+ Pro Tools (Hayabusa / Chainsaw / Autoruns)" Margin="10,0,0,0"/>
-            <TextBlock x:Name="DfirSummary" Text="Checks for hidden admins, backdoors, remote access, and tampering." Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            </StackPanel>
+            <TextBlock x:Name="DfirSummary" Text="Checks for hidden admins, backdoors, remote access, and tampering." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="2,8,0,0"/>
           </StackPanel>
-          <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+          <DockPanel Grid.Row="1" Margin="0,0,0,12">
             <Button x:Name="BtnBaselineSave" Style="{StaticResource Ghost}" Content="Save as baseline"/>
             <Button x:Name="BtnBaselineCompare" Style="{StaticResource Ghost}" Content="Compare with baseline" Margin="10,0,0,0"/>
             <TextBlock x:Name="BaselineStatus" Text="A baseline records how this PC looks now, so later checks show only what is new." Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap"/>
-          </StackPanel>
+          </DockPanel>
           <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Text="Show:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0"/>
             <RadioButton x:Name="FilterAll" GroupName="CardFilter" Content="All" IsChecked="True" Foreground="{StaticResource Text}" Margin="0,0,14,0" VerticalAlignment="Center"/>
@@ -411,7 +557,7 @@ $script:Xaml = @'
                         <Border Background="{Binding AccentBrush}" CornerRadius="4" Padding="7,2" DockPanel.Dock="Left" Margin="0,0,10,0">
                           <TextBlock Text="{Binding Severity}" Foreground="White" FontSize="11" FontWeight="Bold"/>
                         </Border>
-                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding ShowTitle}" Foreground="{StaticResource Text}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                       </DockPanel>
                       <TextBlock Text="{Binding What}" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource Text}"/>
                       <TextBlock Text="{Binding Why}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Muted}" Visibility="{Binding WhyVis}"/>
@@ -445,19 +591,21 @@ $script:Xaml = @'
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
             <Button x:Name="BtnStartupScan" Style="{StaticResource Primary}" Content="List Startup Apps"/>
-            <TextBlock Text="Toggle the switch to enable/disable (reversible)." Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <TextBlock Text="Clear a box to stop an item from starting. Tick it to turn it back on." Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/>
           </StackPanel>
           <ListView x:Name="StartupListView" Grid.Row="1">
             <ListView.View>
-              <GridView>
+              <GridView AllowsColumnReorder="False">
                 <GridViewColumn Header="On" Width="60">
                   <GridViewColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Tag="{Binding Name}" HorizontalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Name" Width="200" DisplayMemberBinding="{Binding Name}"/>
-                <GridViewColumn Header="Publisher" Width="200" DisplayMemberBinding="{Binding Publisher}"/>
-                <GridViewColumn Header="Signed" Width="90" DisplayMemberBinding="{Binding SignedText}"/>
+                <GridViewColumn Header="Publisher" Width="180" DisplayMemberBinding="{Binding Publisher}"/>
+                <GridViewColumn Header="Signed" Width="80" DisplayMemberBinding="{Binding SignedText}"/>
                 <GridViewColumn Header="Type" Width="120" DisplayMemberBinding="{Binding Kind}"/>
-                <GridViewColumn Header="Command" Width="300" DisplayMemberBinding="{Binding Command}"/>
+                <GridViewColumn Header="Command" Width="240">
+                  <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Command}" ToolTip="{Binding Command}" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                </GridViewColumn>
               </GridView>
             </ListView.View>
           </ListView>
@@ -520,7 +668,7 @@ function New-OptimizerWindow {
         'NavDashboard','NavSecurity','NavDebloat','NavInvestigate','NavStartup','NavRestore',
         'PageTitle','PageSubtitle','BtnRefresh','AdminBadge','AdminText','VersionText',
         'PageDashboard','PageSecurity','PageDebloat','PageInvestigate','PageStartup','PageRestore',
-        'CardScore','CardGrade','CardIssues','CardDfir','CardBloat','BtnFullScan',
+        'CardScore','CardGrade','CardIssues','CardDfir','CardBloat','BtnFullScan','WelcomeTitle','WelcomeText','ResultPanels','FirstNote','FirstList','ReqList',
         'BtnSecScan','BtnSecFixSafe','ChkHighRisk','SecList',
         'BtnBloatScan','BtnBloatSelectRec','BtnBloatSelectMin','BtnBloatClear','BloatList','BloatStatus','BtnBloatRemove',
         'BtnDfirScan','BtnDeepScan','BtnProScan','DfirSummary','DfirList',
@@ -733,8 +881,11 @@ function Show-Page {
 # ============================================================================
 #  PRESENTATION HELPERS  (attach display props to backend objects)
 # ============================================================================
+# Colours go to the window as plain text. A brush made here arrives wrapped in a
+# PowerShell object, which a binding ignores without a word, and the text turns
+# black. The label colours are dark enough for the white text on them.
 $script:SevBrush = @{
-    'Critical'='#F85149'; 'High'='#F85149'; 'Medium'='#D29922'; 'Low'='#6E7681'; 'Info'='#2F81F7'
+    'Critical'='#DA3633'; 'High'='#DA3633'; 'Medium'='#9E6A03'; 'Low'='#6E7681'; 'Info'='#1F6FEB'
 }
 function Get-Brush { param([string]$Hex) New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($Hex)) }
 
@@ -743,7 +894,8 @@ function ConvertTo-SecRow {
     $icon = switch ($f.Status) { 'Pass'{[char]0x2714} 'Fail'{[char]0x2716} 'Warning'{'!'} 'Error'{'?'} default{[char]0x2139} }
     $brushHex = switch ($f.Status) { 'Pass'{'#3FB950'} 'Fail'{'#F85149'} 'Warning'{'#D29922'} default{'#2F81F7'} }
     $f | Add-Member -NotePropertyName StatusIcon  -NotePropertyValue ([string]$icon) -Force
-    $f | Add-Member -NotePropertyName StatusBrush -NotePropertyValue (Get-Brush $brushHex) -Force
+    $f | Add-Member -NotePropertyName StatusBrush -NotePropertyValue ([string]$brushHex) -Force
+    $f | Add-Member -NotePropertyName NowText -NotePropertyValue ('{0}. Now: {1}' -f $f.Severity, $f.Observed) -Force
     $f | Add-Member -NotePropertyName FixVis -NotePropertyValue $(if ($f.Fixable -and $f.Status -ne 'Pass') { 'Visible' } else { 'Collapsed' }) -Force
     $ref = if ($f.PSObject.Properties.Name -contains 'Frameworks') { Format-FrameworkReference -Reference $f.Frameworks } else { '' }
     $f | Add-Member -NotePropertyName RefText -NotePropertyValue $ref -Force
@@ -752,9 +904,11 @@ function ConvertTo-SecRow {
 
 function ConvertTo-DfirCard {
     param($f)
-    $hex = $script:SevBrush[$f.Severity]
-    if ($f.Status -eq 'Clean') { $hex = '#2A3140' }
-    $f | Add-Member -NotePropertyName AccentBrush -NotePropertyValue (Get-Brush $hex) -Force
+    $hex = $script:SevBrush[[string]$f.Severity]
+    if ($f.Status -eq 'Clean' -or -not $hex) { $hex = '#2A3140' }
+    $f | Add-Member -NotePropertyName AccentBrush -NotePropertyValue ([string]$hex) -Force
+    # Hunt results start with their level; the coloured label shows it already.
+    $f | Add-Member -NotePropertyName ShowTitle -NotePropertyValue ([string]$f.Title -replace '^\[[A-Za-z]+\] ', '') -Force
     $f | Add-Member -NotePropertyName WhyVis -NotePropertyValue $(if ($f.Why) { 'Visible' } else { 'Collapsed' }) -Force
     $f | Add-Member -NotePropertyName DoVis  -NotePropertyValue $(if ($f.WhatToDo) { 'Visible' } else { 'Collapsed' }) -Force
     $hasEvidence = ($f.PSObject.Properties.Name -contains 'Evidence') -and [string]$f.Evidence
@@ -764,6 +918,52 @@ function ConvertTo-DfirCard {
     $f | Add-Member -NotePropertyName ScanVis -NotePropertyValue $(if ($paths.Count -gt 0 -and $script:State.IsAdmin) { 'Visible' } else { 'Collapsed' }) -Force
     $f | Add-Member -NotePropertyName OpenVis -NotePropertyValue $(if ($paths.Count -gt 0) { 'Visible' } else { 'Collapsed' }) -Force
     return $f
+}
+
+function Get-FirstFix {
+    <# The open security results, worst first. #>
+    param([AllowEmptyCollection()][object[]]$Findings = @())
+    $rank = @{ 'Critical' = 0; 'High' = 1; 'Medium' = 2; 'Low' = 3 }
+    $open = @($Findings | Where-Object { $_.Status -eq 'Fail' -or $_.Status -eq 'Warning' })
+    return @($open | Sort-Object @{ Expression = { if ($rank.ContainsKey([string]$_.Severity)) { $rank[[string]$_.Severity] } else { 9 } } }, @{ Expression = { if ($_.Status -eq 'Fail') { 0 } else { 1 } } }, Name)
+}
+
+function ConvertTo-ReqRow {
+    param($r)
+    $none = ($r.Checks - $r.NotChecked) -eq 0
+    $color = if ($none) { '#8B949E' } elseif (@($r.Open).Count -eq 0) { '#3FB950' } elseif ($r.Passed -eq 0) { '#F85149' } else { '#D29922' }
+    $open = if (@($r.Open).Count -gt 0) { 'Open: ' + (@($r.Open) -join '; ') } elseif ($none) { 'Nothing on this PC could be judged.' } else { 'Nothing open.' }
+    return [pscustomobject]@{
+        Requirement = [string]$r.Requirement
+        Title       = [string]$r.Title
+        CountText   = '{0} of {1}' -f $r.Passed, $r.Checks
+        CountBrush  = [string]$color
+        OpenText    = [string]$open
+    }
+}
+
+function Update-Dashboard {
+    <# After a security scan: what to fix first, and the results by requirement. #>
+    param([AllowEmptyCollection()][object[]]$Rows = @())
+    $u = $script:UIRef.UI
+    $first = @(Get-FirstFix -Findings $Rows)
+    $u.FirstList.ItemsSource = $first
+    $u.FirstNote.Text = if ($first.Count -eq 0) { 'Nothing is open.' } else { '{0} open, worst first. Fix them on the Security page.' -f $first.Count }
+    $u.ReqList.ItemsSource = @(Get-RequirementSummary -Findings $Rows | ForEach-Object { ConvertTo-ReqRow $_ })
+    $u.WelcomeTitle.Text = 'Scanned {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $u.WelcomeText.Text = 'Scans only read. Nothing changes until you approve it, and every fix can be undone.'
+    $u.ResultPanels.Visibility = 'Visible'
+}
+
+function Resize-StretchColumn {
+    <# Gives one text column the width that is left, so the columns after it stay
+       in view and nothing needs scrolling sideways. #>
+    param($List, [int]$Index, [int]$Min)
+    $cols = $List.View.Columns
+    $used = 0.0
+    for ($i = 0; $i -lt $cols.Count; $i++) { if ($i -ne $Index) { $used += $cols[$i].Width } }
+    # Scroll bar, borders and row padding.
+    $cols[$Index].Width = [Math]::Max($Min, [Math]::Floor($List.ActualWidth - $used - 28))
 }
 
 function Update-LogView {
@@ -787,8 +987,9 @@ function Start-SecurityScan {
         $script:UIRef.UI.SecList.ItemsSource = @($rows)
         $sc = $res.Score
         $script:UIRef.UI.CardScore.Text  = "$($sc.Score)"
-        $script:UIRef.UI.CardGrade.Text  = "Grade $($sc.Grade)  -  $($sc.Pass) ok / $($sc.Warn) warn / $($sc.Fail) fail"
+        $script:UIRef.UI.CardGrade.Text  = "Grade $($sc.Grade): $($sc.Pass) ok, $($sc.Warn) warnings, $($sc.Fail) failed"
         $script:UIRef.UI.CardIssues.Text = "$($sc.Warn + $sc.Fail)"
+        Update-Dashboard -Rows @($rows)
         $script:UIRef.UI.StatusText.Text = "Security scan complete: score $($sc.Score)/100."
     }
 }
@@ -1695,6 +1896,10 @@ function Register-Handlers {
         }
     })
 
+    $u.SecList.Add_SizeChanged({ Resize-StretchColumn -List $script:UIRef.UI.SecList -Index 4 -Min 120 })
+    $u.BloatList.Add_SizeChanged({ Resize-StretchColumn -List $script:UIRef.UI.BloatList -Index 5 -Min 160 })
+    $u.StartupListView.Add_SizeChanged({ Resize-StretchColumn -List $script:UIRef.UI.StartupListView -Index 5 -Min 160 })
+
     $u.BtnFullScan.Add_Click({ Show-Page 'Security'; Start-FullScan })
     $u.BtnSecScan.Add_Click({ Start-SecurityScan })
     $u.BtnSecFixSafe.Add_Click({ Invoke-SecApplyAllSafe })
@@ -1778,6 +1983,56 @@ function Write-SelfTestLine {
     catch { Write-CoreLog -Message ("SelfTest: stdout write failed: {0}" -f $_.Exception.Message) -Level WARN }
 }
 
+function Get-ColorContrast {
+    <# WCAG contrast of two colours, 1 to 21. A colour is three numbers, 0 to 255. #>
+    param([double[]]$Front, [double[]]$Back)
+    $light = @(foreach ($color in @(, $Front) + @(, $Back)) {
+        $v = @(foreach ($c in $color) { $x = $c / 255.0; if ($x -le 0.03928) { $x / 12.92 } else { [Math]::Pow((($x + 0.055) / 1.055), 2.4) } })
+        0.2126 * $v[0] + 0.7152 * $v[1] + 0.0722 * $v[2]
+    })
+    return ([Math]::Max($light[0], $light[1]) + 0.05) / ([Math]::Min($light[0], $light[1]) + 0.05)
+}
+
+function Get-SelfTestContrast {
+    <# Compares every text on screen with what lies behind it. Too faint is below
+       WCAG AA: 4.5, or 3 for large text. Disabled controls are exempt there. #>
+    param([Parameter(Mandatory)]$Root)
+    $faint = @(); $texts = 0; $lowest = 21.0
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ Element = $Root; Back = [double[]]@(14, 17, 23) })
+    while ($stack.Count -gt 0) {
+        $node = $stack.Pop(); $el = $node.Element; $back = $node.Back
+        if (($el -is [System.Windows.UIElement]) -and -not $el.IsVisible) { continue }
+        if (($el -is [System.Windows.Controls.Border] -or $el -is [System.Windows.Controls.Panel]) -and $el.Background -is [System.Windows.Media.SolidColorBrush]) {
+            $c = $el.Background.Color
+            $o = ($c.A / 255.0) * $el.Background.Opacity
+            $back = [double[]]@(($c.R * $o + $back[0] * (1 - $o)), ($c.G * $o + $back[1] * (1 - $o)), ($c.B * $o + $back[2] * (1 - $o)))
+        }
+        $text = if ($el -is [System.Windows.Controls.TextBlock] -or $el -is [System.Windows.Controls.TextBox]) { ([string]$el.Text).Trim() } else { '' }
+        if ($text -and $el.IsEnabled -and $el.Foreground -is [System.Windows.Media.SolidColorBrush]) {
+            $texts++
+            $f = $el.Foreground.Color
+            $ratio = Get-ColorContrast -Front @($f.R, $f.G, $f.B) -Back $back
+            if ($ratio -lt $lowest) { $lowest = $ratio }
+            $large = $el.FontSize -ge 24 -or ($el.FontSize -ge 18.6 -and $el.FontWeight.ToOpenTypeWeight() -ge 700)
+            if ($ratio -lt $(if ($large) { 3.0 } else { 4.5 })) { $faint += ("'{0}' {1:N1}" -f $text.Substring(0, [Math]::Min(40, $text.Length)), $ratio) }
+        }
+        for ($i = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($el) - 1; $i -ge 0; $i--) {
+            $stack.Push(@{ Element = [System.Windows.Media.VisualTreeHelper]::GetChild($el, $i); Back = $back })
+        }
+    }
+    return [pscustomobject]@{ Faint = @($faint | Select-Object -Unique); Texts = $texts; Lowest = $lowest }
+}
+
+function Show-SelfTestPage {
+    <# Opens a page and waits until its lists are drawn. #>
+    param([string]$Page)
+    $null = Show-Page $Page
+    $w = $script:UIRef.Window
+    $w.UpdateLayout()
+    $w.Dispatcher.Invoke([action]{ }, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+}
+
 function Save-SelfTestPicture {
     <# With W11SO_SELFTEST_PICTURES set to a folder, saves every page as a PNG.
        The README uses them. They are taken on the build machine, so they show
@@ -1788,10 +2043,7 @@ function Save-SelfTestPicture {
     $w = $script:UIRef.Window
     $scale = 1.5
     foreach ($page in @('Dashboard', 'Security', 'Debloat', 'Investigate', 'Startup', 'Restore')) {
-        $null = Show-Page $page
-        $w.UpdateLayout()
-        # Let the lists fill in before the picture is taken.
-        $w.Dispatcher.Invoke([action]{ }, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        Show-SelfTestPage $page
         $root = [System.Windows.Media.VisualTreeHelper]::GetChild($w, 0)
         $picture = New-Object System.Windows.Media.Imaging.RenderTargetBitmap ([int]($root.ActualWidth * $scale)), ([int]($root.ActualHeight * $scale)), (96 * $scale), (96 * $scale), ([System.Windows.Media.PixelFormats]::Pbgra32)
         $picture.Render($root)
@@ -1991,6 +2243,28 @@ function Get-SelfTestStep {
             $f = $script:SelfTestLastSave
             if (-not $f -or -not (Test-Path -LiteralPath $f -PathType Leaf)) { $p += 'no evidence pack was written' }
             if (@($script:SelfTestDialogs | Select-Object -Skip $script:SelfTestDialogMark | Where-Object { $_.Title -eq 'Evidence pack ready' }).Count -lt 1) { $p += 'the evidence pack summary was not shown' }
+            $p
+        } })
+    [void]$steps.Add(@{ Name = 'Every page can be read'; Minutes = 5
+        Start = {
+            $script:SelfTestPages = @(foreach ($page in @('Dashboard', 'Security', 'Debloat', 'Investigate', 'Startup', 'Restore')) {
+                Show-SelfTestPage $page
+                $r = Get-SelfTestContrast -Root $script:UIRef.Window
+                Write-SelfTestLine ("SELFTEST_CONTRAST {0}: {1} texts, lowest {2:N1}" -f $page, $r.Texts, $r.Lowest)
+                [pscustomobject]@{ Page = $page; Result = $r }
+            })
+        }
+        Check = {
+            $p = @(); $u = $script:UIRef.UI
+            foreach ($x in @($script:SelfTestPages)) {
+                if ($x.Result.Texts -lt 10) { $p += ("only {0} texts were found on {1}" -f $x.Result.Texts, $x.Page) }
+                if (@($x.Result.Faint).Count -gt 0) { $p += ("too faint on {0}: {1}" -f $x.Page, (@($x.Result.Faint | Select-Object -First 8) -join ', ')) }
+            }
+            if ((Get-SelfTestItemCount $u.FirstList.ItemsSource) -lt 1) { $p += 'the dashboard does not say what to fix first' }
+            if ((Get-SelfTestItemCount $u.ReqList.ItemsSource) -lt 10) { $p += 'the dashboard has no results by requirement' }
+            if ($u.SecList.ActualWidth -lt 1) { $p += 'the security list has no width' }
+            $sum = 0.0; foreach ($c in $u.SecList.View.Columns) { $sum += $c.ActualWidth }
+            if ($sum -gt $u.SecList.ActualWidth) { $p += ("the Fix buttons are out of view: columns {0:N0}, list {1:N0}" -f $sum, $u.SecList.ActualWidth) }
             $p
         } })
     return $steps.ToArray()
