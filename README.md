@@ -27,7 +27,7 @@ with Windows.
   and mDNS name resolution, SMB signing, Credential Guard and patch age.
 - Opt-in continuous logging with Sysmon: enables the built-in Windows feature or
   installs MS Sysmon with a bundled, pinned sysmon-modular config.
-- Every fix is backed up, verified after it runs and safe to apply twice.
+- Every fix is read back after it runs, is safe to apply twice and can be undone.
 
 **Investigate**
 - Plain-English compromise checks: hidden or extra admins, backdoor accounts,
