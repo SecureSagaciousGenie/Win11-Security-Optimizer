@@ -649,6 +649,9 @@ function Get-SecurityFixAction {
         'DEF-RTP'   { return {
                         $off = [bool](Get-MpPreference -ErrorAction Stop).DisableRealtimeMonitoring
                         Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+                        # Defender takes a few seconds to start watching. Without the wait
+                        # the check that follows reports a fix that worked as failed.
+                        for ($i = 0; $i -lt 30 -and -not [bool](Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep -Milliseconds 500 }
                         if ($off) { Add-RollbackCommand 'Set-MpPreference -DisableRealtimeMonitoring $true' 'Turn real-time protection off again, as it was' }
                         Add-ChangeRecord 'Enabled Defender real-time protection' } }
         'DEF-CLOUD' { return {

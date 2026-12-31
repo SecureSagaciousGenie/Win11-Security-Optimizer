@@ -511,6 +511,7 @@ jobs:
             # Memory integrity runs only after a restart; its setting is checked instead.
             $ok = if ($id -eq 'HVCI') { (Get-ItemProperty "$control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity").Enabled -eq 1 } else { $r.Verified }
             if (-not $r.Success -or -not $ok) { $bad += "$id did not apply: $($r.Message)" }
+            if ($id -eq 'DEF-RTP' -and -not $ok) { Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, OnAccessProtectionEnabled, RealTimeProtectionEnabled, IsTamperProtected | Out-String }
           }
           if ($bad.Count) { throw ($bad -join '; ') }
           $during = @(Get-PcState)

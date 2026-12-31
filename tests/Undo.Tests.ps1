@@ -121,6 +121,13 @@ Describe 'Undo' {
         foreach ($id in @('DEF-RTP', 'FW-Domain', 'FW-Private', 'FW-Public', 'SMB1', 'WU-SVC')) { & (Get-SecurityFixAction -Id $id) }
         $script:Core.Rollback.Count | Should -Be 0
     }
+    It 'waits for Defender to start before it checks real-time protection' {
+        $script:Asked = 0
+        Mock Start-Sleep { }
+        Mock Get-MpComputerStatus { $script:Asked++; [pscustomobject]@{ RealTimeProtectionEnabled = ($script:Asked -gt 4) } }
+        (Invoke-SecurityFix -Id 'DEF-RTP').Verified | Should -BeTrue
+        Should -Invoke Start-Sleep -Times 2 -Exactly -Scope It
+    }
     It 'puts PUA protection back into audit mode, and does not count audit mode as on' {
         $script:Pc.PUAProtection = 2
         Test-SecurityFixApplied -Id 'DEF-PUA' | Should -BeFalse

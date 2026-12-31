@@ -55,6 +55,8 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   protection, the firewall, SMBv1 and the Windows Update service they always
   switched the setting off, whatever it had been before, and a fix applied twice
   added a second step. A fix that is in place now changes nothing and adds none.
+- Turning on real-time protection waits until Defender runs. The tool used to
+  check too early and call a fix that had worked not verified.
 - Undoing a registry fix restores the type of the value too and removes the keys
   the fix had to create.
 - The ASR check counts the eight standard rules. Any three rules in Block mode
