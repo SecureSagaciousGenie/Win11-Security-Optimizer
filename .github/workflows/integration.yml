@@ -340,6 +340,23 @@ jobs:
           Get-Content -LiteralPath $env:MARKER
           Remove-Item -LiteralPath $env:MARKER
 
+      - name: Control, version 1.2.0 loads it too
+        # The published version with the flaw. If this ever passes without the
+        # marker, the advisory for 1.2.0 and the test below say nothing.
+        run: |
+          $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+          $old = $env:RUNNER_TEMP + '\v1.2.0'
+          & git fetch --quiet --depth 1 origin 'refs/tags/v1.2.0:refs/tags/v1.2.0'
+          & git worktree add --quiet $old v1.2.0
+          if ($LASTEXITCODE) { throw 'Could not get version 1.2.0.' }
+          $env:PSModulePath = $env:PLANTED
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$old\src\Scan.ps1" -OutJson ($env:RUNNER_TEMP + '\old-scan.json')
+          'Version 1.2.0 ended with exit code {0}' -f $LASTEXITCODE
+          if (-not [IO.File]::Exists($env:MARKER)) { throw 'Version 1.2.0 did not load the planted module.' }
+          [IO.File]::ReadAllText($env:MARKER)
+          [IO.File]::Delete($env:MARKER)
+          exit 0
+
       - name: The scan and the window ignore it
         run: |
           $env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
@@ -463,12 +480,13 @@ jobs:
               @('Lsa', 'SecurityProviders\WDigest', 'Terminal Server', 'DeviceGuard' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Control\$_" }) +
               @('Dnscache\Parameters', 'NetBT\Parameters', 'LanmanServer\Parameters', 'LanmanWorkstation\Parameters' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Services\$_" })
             foreach ($k in $keys) {
+              if (-not (Test-Path -LiteralPath "Registry::$k")) { "[$k] is absent"; continue }
               $file = Join-Path $env:RUNNER_TEMP 'key.reg'
               & reg.exe export $k $file /y | Out-Null
               $where = ''
               foreach ($line in [IO.File]::ReadAllLines($file)) { if ($line -like '`[*') { $where = $line; $where } elseif ($line -and $line -notlike 'Windows Registry Editor*') { "$where $line" } }
             }
-            'SmartScreen for apps: ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer').SmartScreenEnabled
+            'SmartScreen for apps: ' + (Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer').GetValue('SmartScreenEnabled')
             $d = Get-MpPreference
             'Defender: real-time off {0}, cloud {1}, samples {2}, PUA {3}' -f $d.DisableRealtimeMonitoring, $d.MAPSReporting, $d.SubmitSamplesConsent, $d.PUAProtection
             $rules = @(for ($i = 0; $i -lt @($d.AttackSurfaceReductionRules_Ids).Count; $i++) { if (@($d.AttackSurfaceReductionRules_Ids)[$i]) { 'ASR {0}={1}' -f ([string]@($d.AttackSurfaceReductionRules_Ids)[$i]).ToUpper(), @($d.AttackSurfaceReductionRules_Actions)[$i] } }); $rules | Sort-Object
