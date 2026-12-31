@@ -775,6 +775,7 @@ function Invoke-SecurityFix {
         $why = $_.Exception.Message
         Write-CoreLog -Message ("Security fix {0} failed: {1}" -f $Id, $why) -Level ERROR
         if ($script:Core.Rollback.Count -gt $from) {
+            $why = $why.Trim(); if ($why -notmatch '[.!?]$') { $why += '.' }
             $why += $(if ((Undo-PartialChange -From $from -ChangesFrom $changesFrom) -eq 0) { ' Nothing was changed.' } else { ' Part of it could not be put back; the rollback script will.' })
         }
         return [pscustomobject]@{ Success=$false; Message=$why; Verified=$false }

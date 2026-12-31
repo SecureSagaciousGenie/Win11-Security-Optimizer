@@ -184,7 +184,7 @@ Describe 'Undo' {
             Should -Invoke Set-SmbServerConfiguration -ParameterFilter { $RequireSecuritySignature } -Times 0 -Exactly -Scope It
         }
         It 'puts everything back when a fix fails halfway' {
-            Mock Set-SmbClientConfiguration { throw 'Access denied.' } -ParameterFilter { $RequireSecuritySignature }
+            Mock Set-SmbClientConfiguration { throw 'Access denied' } -ParameterFilter { $RequireSecuritySignature }
             $r = Invoke-SecurityFix -Id 'SMB-SIGN'
             $r.Success | Should -BeFalse
             $r.Message | Should -Be 'Access denied. Nothing was changed.'

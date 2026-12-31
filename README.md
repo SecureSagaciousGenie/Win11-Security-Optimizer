@@ -181,7 +181,7 @@ Each fix has a risk tier:
 - **High-risk:** can break things. Hidden unless you tick **Include high-risk
   fixes**.
 - **Audit-only:** reported, never changed (Secure Boot, TPM, BitLocker, Tamper
-  Protection, Credential Guard and patch age).
+  Protection, Credential Guard, patch age and who can change the tool's folder).
 
 **Apply Recommended Fixes** applies Safe and Elevated items, and High-risk only
 when ticked. Its confirm dialog groups every change by tier. Fixes marked
