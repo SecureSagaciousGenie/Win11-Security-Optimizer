@@ -335,12 +335,14 @@ function New-SystemRestorePointOnce {
         # Windows allows one restore point a day. Lift that for this one, then put
         # the setting back.
         $every = Get-RegValue -Path $srKey -Name 'SystemRestorePointCreationFrequency'
-        if (-not (Test-Path $srKey)) { New-Item -Path $srKey -Force -ErrorAction SilentlyContinue | Out-Null }
+        $made = -not (Test-Path $srKey)
+        if ($made) { New-Item -Path $srKey -Force -ErrorAction SilentlyContinue | Out-Null }
         New-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -Value 0 -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null
         try { Checkpoint-Computer -Description $Description -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop }
         finally {
             if ($null -eq $every) { Remove-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -ErrorAction SilentlyContinue }
             else { New-ItemProperty -Path $srKey -Name 'SystemRestorePointCreationFrequency' -Value $every -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null }
+            if ($made) { $i = Get-Item -LiteralPath $srKey -ErrorAction SilentlyContinue; if ($i -and $i.ValueCount -eq 0 -and $i.SubKeyCount -eq 0) { Remove-Item -LiteralPath $srKey -ErrorAction SilentlyContinue } }
         }
         $script:Core.RestorePointMade = $true
         Write-CoreLog -Message 'System Restore point created.' -Level OK

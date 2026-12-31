@@ -331,6 +331,13 @@ Describe 'Credential-theft hardening' {
             Invoke-SmbSignFix
             $script:Core.Rollback.Count | Should -Be 1
         }
+        It 'leaves no value behind where Windows used its own default' {
+            Mock Get-RegValue { $null }
+            Get-SmbSignUndo -Side Server | Should -Match "Remove-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters' -Name 'RequireSecuritySignature'"
+            Get-SmbSignUndo -Side Client | Should -Match 'LanmanWorkstation'
+            Mock Get-RegValue { 0 }
+            Get-SmbSignUndo -Side Server | Should -Not -Match 'Remove-ItemProperty'
+        }
     }
 
     Describe 'PATCH-AGE' {

@@ -126,7 +126,7 @@ Describe 'Undo' {
         Mock Start-Sleep { }
         Mock Get-MpComputerStatus { $script:Asked++; [pscustomobject]@{ RealTimeProtectionEnabled = ($script:Asked -gt 4) } }
         (Invoke-SecurityFix -Id 'DEF-RTP').Verified | Should -BeTrue
-        Should -Invoke Start-Sleep -Times 2 -Exactly -Scope It
+        Should -Invoke Start-Sleep -Times 3 -Exactly -Scope It
     }
     It 'puts PUA protection back into audit mode, and does not count audit mode as on' {
         $script:Pc.PUAProtection = 2
