@@ -426,17 +426,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Checks, apply twice, run the rollback script
+      - name: Switch everything off, apply every fix twice, undo, compare
+        # Every fix except DEF-SIG (nothing to undo), PSV2 and SMB1 (not on this
+        # Windows, or only after a restart) and SYSMON (the next job).
         run: |
           $ErrorActionPreference = 'Stop'
           . .\src\SecurityCore.ps1
           Initialize-Core | Out-Null
           foreach ($f in @(Invoke-ExtraSecurityCheck)) { '  [{0}] {1}: {2} (fixable: {3})' -f $f.Status, $f.Id, $f.Observed, $f.Fixable }
-          # Put WDigest in the unsafe state first so its fix and rollback both do real work.
-          New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name 'UseLogonCredential' -Value 1 -PropertyType DWord -Force | Out-Null
-          $ids = @('WDIGEST', 'MDNS', 'SMB-SIGN', 'NBTNS', 'LOG-AUDIT', 'LOG-CMDLINE', 'LOG-PSBLOCK', 'LOG-SIZE', 'SS-BLOCK', 'UAC-ALWAYS')
-          # Defender answers on some runner images only.
-          try { [void](Get-AsrRuleState); $ids += 'ASR-CIS' } catch { 'Skipping ASR-CIS: {0}' -f $_.Exception.Message }
           # The audit GUIDs must belong to the settings they are named after.
           $list = @(& auditpol.exe /list '/subcategory:*' /v)
           foreach ($s in $script:AuditSettings) {
@@ -444,35 +441,75 @@ jobs:
             if ($hit.Count -ne 1 -or $hit[0] -notlike ('*' + $s.Name + '*')) { throw ('GUID {0} is not {1}: {2}' -f $s.Guid, $s.Name, ($hit -join ' / ')) }
           }
           'All {0} audit GUIDs match their names.' -f $script:AuditSettings.Count
-          $auditBefore = Get-AuditPolicy
-          $sizeBefore = @($script:LogSizes.Keys | ForEach-Object { '{0}={1}' -f $_, (Get-WinEvent -ListLog $_).MaximumSizeInBytes })
-          $asrBefore = $(try { $a = Get-AsrRuleState; (@($a.Keys | Sort-Object | ForEach-Object { '{0}={1}' -f $_, $a[$_] }) -join ' ') } catch { '' })
-          $before = @{}
-          foreach ($id in $ids) { $before[$id] = [bool](Test-SecurityFixApplied -Id $id) }
-          foreach ($id in $ids) {
-            $r = Invoke-SecurityFix -Id $id
-            '{0}: success {1}, verified {2} {3}' -f $id, $r.Success, $r.Verified, $r.Message
-            if (-not $r.Success -or -not $r.Verified) { throw "$id did not apply." }
+
+          # A PC with everything switched off, so every fix has work to do.
+          function Set-Number { param($Path, $Name, $Value) if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }; New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType DWord -Force | Out-Null }
+          $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
+          $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          Set-Number "$control\SecurityProviders\WDigest" 'UseLogonCredential' 1
+          Set-Number $policy 'EnableLUA' 0
+          Set-Number $policy 'ConsentPromptBehaviorAdmin' 0
+          Set-Number $policy 'PromptOnSecureDesktop' 0
+          Set-Number "$control\Terminal Server" 'fDenyTSConnections' 0
+          Set-Number "$control\Terminal Server\WinStations\RDP-Tcp" 'UserAuthentication' 0
+          Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False
+          Set-Service -Name wuauserv -StartupType Disabled
+          Enable-LocalUser -SID (Get-GuestAccount).SID
+          Set-MpPreference -DisableRealtimeMonitoring $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -PUAProtection AuditMode
+
+          # Read without any code of the tool, so a mistake there cannot hide itself.
+          function Get-PcState {
+            $keys = @('HKLM\SOFTWARE\Policies', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies', 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore') +
+              @('Lsa', 'SecurityProviders\WDigest', 'Terminal Server', 'DeviceGuard' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Control\$_" }) +
+              @('Dnscache\Parameters', 'NetBT\Parameters', 'LanmanServer\Parameters', 'LanmanWorkstation\Parameters' | ForEach-Object { "HKLM\SYSTEM\CurrentControlSet\Services\$_" })
+            foreach ($k in $keys) {
+              $file = Join-Path $env:RUNNER_TEMP 'key.reg'
+              & reg.exe export $k $file /y | Out-Null
+              $where = ''
+              foreach ($line in [IO.File]::ReadAllLines($file)) { if ($line -like '`[*') { $where = $line; $where } elseif ($line -and $line -notlike 'Windows Registry Editor*') { "$where $line" } }
+            }
+            'SmartScreen for apps: ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer').SmartScreenEnabled
+            $d = Get-MpPreference
+            'Defender: real-time off {0}, cloud {1}, samples {2}, PUA {3}' -f $d.DisableRealtimeMonitoring, $d.MAPSReporting, $d.SubmitSamplesConsent, $d.PUAProtection
+            $rules = @(for ($i = 0; $i -lt @($d.AttackSurfaceReductionRules_Ids).Count; $i++) { if (@($d.AttackSurfaceReductionRules_Ids)[$i]) { 'ASR {0}={1}' -f ([string]@($d.AttackSurfaceReductionRules_Ids)[$i]).ToUpper(), @($d.AttackSurfaceReductionRules_Actions)[$i] } }); $rules | Sort-Object
+            Get-NetFirewallProfile | ForEach-Object { 'Firewall {0}: {1}' -f $_.Name, $_.Enabled }
+            'Guest enabled: {0}' -f (Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }).Enabled
+            'Windows Update: {0}' -f (Get-Service wuauserv).StartType
+            & auditpol.exe /get '/category:*' /r | Where-Object { $_ }
+            foreach ($l in 'Security', 'Application', 'Setup', 'System', 'Windows PowerShell', 'Microsoft-Windows-PowerShell/Operational') { 'Log {0}: {1} bytes' -f $l, (Get-WinEvent -ListLog $l).MaximumSizeInBytes }
+            $srv = Get-SmbServerConfiguration; $cli = Get-SmbClientConfiguration
+            'SMB signing: server {0}, client {1}' -f $srv.RequireSecuritySignature, $cli.RequireSecuritySignature
           }
+          $before = @(Get-PcState)
+          'State before: {0} lines' -f $before.Count
+
+          $ids = @('DEF-RTP', 'DEF-CLOUD', 'DEF-PUA', 'DEF-ASR', 'FW-Domain', 'FW-Private', 'FW-Public', 'SS-EXPLORER', 'UAC-ENABLE', 'UAC-CONSENT', 'UAC-SECUREDESK', 'LLMNR', 'AUTORUN',
+            'ACCT-GUEST', 'WU-SVC', 'HVCI', 'RDP-ENABLED', 'RDP-NLA', 'LSA-PPL', 'WDIGEST', 'NBTNS', 'MDNS', 'SMB-SIGN', 'LOG-AUDIT', 'LOG-CMDLINE', 'LOG-PSBLOCK', 'LOG-SIZE', 'ASR-CIS', 'SS-BLOCK', 'UAC-ALWAYS')
+          $bad = @()
+          foreach ($id in $ids) {
+            if (Test-SecurityFixApplied -Id $id) { $bad += "$id was in place before it was applied" }
+            $r = Invoke-SecurityFix -Id $id
+            '{0}: success {1}, verified {2}, {3}' -f $id, $r.Success, $r.Verified, $r.Message
+            # Memory integrity runs only after a restart; its setting is checked instead.
+            $ok = if ($id -eq 'HVCI') { (Get-ItemProperty "$control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity").Enabled -eq 1 } else { $r.Verified }
+            if (-not $r.Success -or -not $ok) { $bad += "$id did not apply: $($r.Message)" }
+          }
+          if ($bad.Count) { throw ($bad -join '; ') }
+          $during = @(Get-PcState)
+          'Lines that differ while the fixes are in place: {0}' -f @(Compare-Object $before $during).Count
           $n = $script:Core.Rollback.Count
           foreach ($id in $ids) { [void](Invoke-SecurityFix -Id $id) }
-          'Rollback entries after first apply: {0}, after second apply: {1}' -f $n, $script:Core.Rollback.Count
-          if ($script:Core.Rollback.Count -ne $n) { throw 'A second apply added rollback entries.' }
+          'Undo steps after the first apply: {0}, after the second: {1}' -f $n, $script:Core.Rollback.Count
+          if ($script:Core.Rollback.Count -ne $n) { throw 'A second apply added undo steps.' }
+          if (@(Compare-Object $during @(Get-PcState)).Count) { throw 'A second apply changed something.' }
+
           'Rollback script: {0} (owned by Administrators: {1})' -f $script:Core.RollbackFile, (Test-FolderOwnedBySystemOrAdmins $script:Core.RollbackFile)
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script:Core.RollbackFile
           'Rollback exit code: {0}' -f $LASTEXITCODE
-          foreach ($id in $ids) {
-            $after = [bool](Test-SecurityFixApplied -Id $id)
-            '{0}: before {1}, after rollback {2}' -f $id, $before[$id], $after
-            if ($after -ne $before[$id]) { throw "$id was not restored by the rollback script." }
-          }
-          $auditAfter = Get-AuditPolicy
-          foreach ($g in $auditBefore.Keys) { if ($auditBefore[$g] -ne $auditAfter[$g]) { throw "Audit setting $g was $($auditBefore[$g]) and is $($auditAfter[$g]) after the rollback." } }
-          $sizeAfter = @($script:LogSizes.Keys | ForEach-Object { '{0}={1}' -f $_, (Get-WinEvent -ListLog $_).MaximumSizeInBytes })
-          if (($sizeBefore -join ' ') -ne ($sizeAfter -join ' ')) { throw ('Log sizes differ after the rollback: {0} / {1}' -f ($sizeBefore -join ' '), ($sizeAfter -join ' ')) }
-          $asrAfter = $(try { $a = Get-AsrRuleState; (@($a.Keys | Sort-Object | ForEach-Object { '{0}={1}' -f $_, $a[$_] }) -join ' ') } catch { '' })
-          if ($asrBefore -ne $asrAfter) { throw ('ASR rules differ after the rollback: {0} / {1}' -f $asrBefore, $asrAfter) }
-          Write-Output ('::notice title=undo::{0} fixes applied, checked and undone; every audit setting, log size and rule is back to what it was.' -f $ids.Count)
+          $diff = @(Compare-Object $before @(Get-PcState))
+          $diff | ForEach-Object { '{0} {1}' -f $(if ($_.SideIndicator -eq '<=') { 'missing now:' } else { 'left behind:' }), $_.InputObject }
+          if ($diff.Count) { throw ('{0} line(s) differ from the start.' -f $diff.Count) }
+          Write-Output ('::notice title=undo::{0} fixes applied, checked and undone together. All {1} lines read before and after are the same.' -f $ids.Count, $before.Count)
 
   sysmon:
     name: Sysmon enable and rollback on a real runner

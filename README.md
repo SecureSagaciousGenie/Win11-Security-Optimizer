@@ -18,6 +18,21 @@ with Windows.
 
 ---
 
+## Screenshots
+
+![Dashboard with the score, what to fix first and the results by NIST SP 800-171 requirement](docs/screenshots/dashboard.png)
+
+| Every check with its NIST and CIS numbers | What was found, what to do and the evidence |
+|---|---|
+| ![Security page with a Fix button per check](docs/screenshots/security.png) | ![Investigate page with a Chainsaw result](docs/screenshots/investigate.png) |
+| **One HTML report, grouped by requirement** | **Apps you can remove, and what stops working** |
+| ![HTML report by NIST SP 800-171 requirement](docs/screenshots/report.png) | ![Debloat page](docs/screenshots/debloat.png) |
+
+The tests take these pictures on a build machine, so no real PC is shown. A new
+Windows server scores badly here; that is the machine, not the tool.
+
+---
+
 ## Features
 
 **Harden**
@@ -98,10 +113,15 @@ Outbound traffic happens only for features you opt into:
 ## Safety: how every change is protected
 
 1. **Read-only by default.** Scans only read. Nothing changes until you confirm.
-2. **Restore point first.** Created before the first change in a session.
+2. **Restore point first.** Created before the first change in a session. If
+   System Protection is off, the tool turns it on for the system drive and leaves
+   it on.
 3. **Backup before every registry change.** The previous value is saved to a
    JSON backup.
 4. **Rollback script.** Each change adds its own undo step to `Rollback_*.ps1`.
+   It puts back what was there, not a default. On every change to this project a
+   real Windows machine gets 30 of the 34 fixes at once, undoes them and compares
+   the registry, Defender, the firewall, the audit policy and the logs.
 5. **Verify after apply.** Each fix is read back to confirm it took effect.
 6. **Idempotent.** A fix that is already in place changes nothing and adds no
    rollback step.
@@ -172,19 +192,19 @@ not exist before.
 
 | ID | Tier | What it changes | How to undo |
 |---|---|---|---|
-| `DEF-RTP` | Safe | Turns Defender real-time protection on. | Rollback turns it off again. |
-| `DEF-CLOUD` | Safe | Defender MAPS reporting to Advanced and sample submission to SendSafeSamples. | Rollback sets MAPS to Disabled and restores the previous sample setting. |
-| `DEF-PUA` | Safe | Turns on blocking of potentially unwanted apps. | Rollback disables it. |
+| `DEF-RTP` | Safe | Turns Defender real-time protection on. | Rollback turns it off again if it was off. |
+| `DEF-CLOUD` | Safe | Defender MAPS reporting to Advanced and sample submission to SendSafeSamples. | Rollback restores both settings. |
+| `DEF-PUA` | Safe | Turns on blocking of potentially unwanted apps. | Rollback restores the setting: off or audit. |
 | `DEF-SIG` | Safe | Asks Defender to download new definitions. | Nothing to undo; definitions update on their own anyway. |
-| `DEF-ASR` | Elevated | Adds eight ASR rules in Block mode, merged into existing rules (Office child processes, obfuscated scripts, LSASS credential theft, vulnerable drivers, WMI persistence and more). | Rollback removes the rules it added and restores every earlier rule's action. |
-| `FW-Domain` | Safe | Turns the Domain firewall profile on. | Rollback turns it off. |
-| `FW-Private` | Safe | Turns the Private firewall profile on. | Rollback turns it off. |
-| `FW-Public` | Safe | Turns the Public firewall profile on. | Rollback turns it off. |
+| `DEF-ASR` | Elevated | Adds eight ASR rules in Block mode, merged into existing rules (Office child processes, obfuscated scripts, LSASS credential theft, vulnerable drivers, WMI persistence and more). | Rollback removes the rules it added and restores the ones it changed. |
+| `FW-Domain` | Safe | Turns the Domain firewall profile on. | Rollback turns it off again if it was off. |
+| `FW-Private` | Safe | Turns the Private firewall profile on. | Rollback turns it off again if it was off. |
+| `FW-Public` | Safe | Turns the Public firewall profile on. | Rollback turns it off again if it was off. |
 | `SS-EXPLORER` | Safe | `HKLM\...\CurrentVersion\Explorer` `SmartScreenEnabled` = `Warn`. | Rollback restores the value. |
 | `UAC-ENABLE` | Safe | `HKLM\...\Policies\System` `EnableLUA` = 1. Restart needed. | Rollback restores the value. |
 | `UAC-CONSENT` | Safe | `ConsentPromptBehaviorAdmin` = 5 (prompt for consent for non-Windows binaries). | Rollback restores the value. |
 | `UAC-SECUREDESK` | Safe | `PromptOnSecureDesktop` = 1. | Rollback restores the value. |
-| `SMB1` | Elevated | Disables the SMB1Protocol optional feature. Restart may be needed. | Rollback re-enables the feature. |
+| `SMB1` | Elevated | Disables the SMB1Protocol optional feature. Restart may be needed. | Rollback re-enables the feature if it was on. |
 | `LLMNR` | Elevated | `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient` `EnableMulticast` = 0. | Rollback restores the value. |
 | `AUTORUN` | Safe | `HKLM\...\Policies\Explorer` `NoDriveTypeAutoRun` = 255 (AutoRun off for all drives). | Rollback restores the value. |
 | `ACCT-GUEST` | Safe | Disables the built-in Guest account (RID 501). | Rollback re-enables it by SID. |
@@ -307,20 +327,6 @@ This project is MIT. It ships no third-party program.
 
 Full attribution and the reasons behind each choice:
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-## Screenshots
-
-<!-- Maintainer: save PNGs under docs/screenshots/ and uncomment the lines below. -->
-<!-- ![Dashboard](docs/screenshots/dashboard.png) -->
-<!-- ![Security fixes](docs/screenshots/security.png) -->
-<!-- ![Investigate cards](docs/screenshots/investigate.png) -->
-<!-- ![Pro Tools](docs/screenshots/pro-tools.png) -->
-<!-- ![Debloat presets](docs/screenshots/debloat.png) -->
-<!-- ![HTML report](docs/screenshots/report.png) -->
-
-_Screenshots will be added by the maintainer._
-
----
 
 ## Verifying a release
 

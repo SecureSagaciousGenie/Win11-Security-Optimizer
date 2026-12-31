@@ -176,9 +176,8 @@ Describe 'Evidence logging and CIS level' {
 
     Describe 'ASR-CIS' {
         It 'covers, together with DEF-ASR, 16 different rules' {
-            $core = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'src/SecurityCore.ps1') -Raw
-            $body = $core.Substring($core.IndexOf("'DEF-ASR'   { return {")); $body = $body.Substring(0, $body.IndexOf('Select-Object -Unique'))
-            $base = @([regex]::Matches($body, "'([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})'") | ForEach-Object { $_.Groups[1].Value })
+            $base = @($script:AsrBaseRules.Keys)
+            foreach ($id in $base) { $id | Should -MatchExactly '^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$'; $script:AsrBaseRules[$id] | Should -Be 'Enabled' }
             $base.Count | Should -Be 8
             @(@($base) + @($script:AsrCisRules.Keys) | Sort-Object -Unique).Count | Should -Be 16
         }

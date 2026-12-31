@@ -42,8 +42,8 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
 - `SECURITY.md` states authorized use and a second way to report privately.
 
 ### Changed
-- Four new logging checks count towards the score, so the score of an unchanged
-  PC can drop by up to 7 points.
+- Four new logging checks count towards the score and two checks are stricter, so
+  the score of an unchanged PC can drop.
 - Workflow actions moved off Node.js 20, are pinned to a commit and are kept
   current by Dependabot.
 - The license names the maintainer.
@@ -51,6 +51,16 @@ All notable changes to this project. Versions follow [Semantic Versioning](https
   change; other changes are undone by the rollback script.
 
 ### Fixed
+- Undo steps put back what was there. For Defender real-time, cloud and PUA
+  protection, the firewall, SMBv1 and the Windows Update service they always
+  switched the setting off, whatever it had been before, and a fix applied twice
+  added a second step. A fix that is in place now changes nothing and adds none.
+- Undoing a registry fix restores the type of the value too and removes the keys
+  the fix had to create.
+- The ASR check counts the eight standard rules. Any three rules in Block mode
+  used to pass. PUA protection in audit mode no longer passes either.
+- Creating the restore point leaves the setting for how often Windows makes one
+  as it was.
 - The window: status marks and severity labels have their colours again, card
   titles are no longer black on black, rows have no light band over the text, the
   **Fix** buttons are in view and long status lines wrap. A test now measures the

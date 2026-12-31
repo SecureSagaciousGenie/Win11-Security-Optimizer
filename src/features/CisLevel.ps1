@@ -43,10 +43,12 @@ function Get-AsrRuleState {
     return $out
 }
 function Get-MissingAsrRule {
-    param([Parameter(Mandatory)][hashtable]$Current)
-    return @($script:AsrCisRules.Keys | Where-Object {
+    <# The rules of a list that are not on. Block also satisfies a rule that only
+       has to audit, never the other way round. #>
+    param([Parameter(Mandatory)][hashtable]$Current, [System.Collections.IDictionary]$Wanted = $script:AsrCisRules)
+    return @($Wanted.Keys | Where-Object {
         $now = if ($Current.ContainsKey($_)) { $Current[$_] } else { 0 }
-        if ($script:AsrCisRules[$_] -eq 'Enabled') { $now -ne 1 } else { $now -notin @(1, 2) }
+        if ($Wanted[$_] -eq 'Enabled') { $now -ne 1 } else { $now -notin @(1, 2) }
     })
 }
 function Get-AsrCisFinding {

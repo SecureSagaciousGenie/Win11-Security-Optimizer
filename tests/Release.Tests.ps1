@@ -119,6 +119,14 @@ Describe 'Release' {
         $check | Should -BeGreaterThan 0
         $publish | Should -BeGreaterThan $check
     }
+    It 'shows pictures that are really in the repository' {
+        $pics = @([regex]::Matches($script:Readme, '!\[([^\]]*)\]\((docs/[^)]+)\)'))
+        $pics.Count | Should -BeGreaterThan 3
+        foreach ($p in $pics) {
+            $p.Groups[1].Value | Should -Not -BeNullOrEmpty -Because 'a picture needs a description for people who cannot see it'
+            Test-Path -LiteralPath (Join-Path $script:Root $p.Groups[2].Value) | Should -BeTrue -Because $p.Groups[2].Value
+        }
+    }
     It 'names every file and test the threat model relies on' {
         $text = Read-RepoText 'docs\THREAT-MODEL.md'
         $paths = @([regex]::Matches($text, '`(tests/[A-Za-z]+\.Tests\.ps1)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)

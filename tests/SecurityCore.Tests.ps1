@@ -604,7 +604,7 @@ Describe 'SecurityCore' {
     }
 
     Describe 'ASR rollback restores the prior state (regression lock)' {
-        It 'removes only new rules and re-asserts each prior rule with its prior action' {
+        It 'removes only new rules, restores a changed one and leaves the rest alone' {
             $prior = 'D4F940AB-401B-4EFC-AADC-AD5F3C50688A'
             $other = '01443614-CD74-433A-B99E-2ECDC07BFC25'
             Mock Get-MpPreference {
@@ -620,7 +620,7 @@ Describe 'SecurityCore' {
             $text | Should -Not -Match ("Remove-MpPreference -AttackSurfaceReductionRules_Ids '{0}'" -f $prior)
             $text | Should -Match ("Remove-MpPreference -AttackSurfaceReductionRules_Ids 'BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550'")
             $text | Should -Match ("Add-MpPreference -AttackSurfaceReductionRules_Ids '{0}' -AttackSurfaceReductionRules_Actions AuditMode" -f $prior)
-            $text | Should -Match ("Add-MpPreference -AttackSurfaceReductionRules_Ids '{0}' -AttackSurfaceReductionRules_Actions Warn" -f $other)
+            $text | Should -Not -Match $other
             $script:Core.Rollback.Clear()
         }
     }

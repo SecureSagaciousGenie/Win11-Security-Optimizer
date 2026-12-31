@@ -31,7 +31,7 @@ writes gets administrator rights on that PC.
 | An archive entry that points outside its folder | Only the expected top-level file is extracted | `tests/UntrustedInput.Tests.ps1` |
 | A startup entry or registry value written to become code in the rollback script | Quoted with the escaper of PowerShell itself; line breaks removed from comments | `tests/UntrustedInput.Tests.ps1` |
 | The same trick aimed at the HTML report | Every value is encoded; the report has no script | `tests/Reporting.Tests.ps1` |
-| A fix that breaks the PC | Risk tiers, a restore point, the old value saved and a rollback script | the `hardening` job applies fixes, undoes them and compares every setting |
+| A fix that breaks the PC, or an undo step that leaves it weaker | Risk tiers, a restore point, the old value saved and a rollback script that puts it back | `tests/Undo.Tests.ps1`; the `hardening` job applies 30 fixes on a real PC, undoes them and compares the whole state |
 | A release file changed after it was built | `SHA256SUMS.txt`, and from 1.3.0 a signed record of the build | `release.yml` |
 
 ## What it does not stop
