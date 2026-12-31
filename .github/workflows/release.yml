@@ -50,11 +50,21 @@ jobs:
           else
             label="v$core-dryrun-${GITHUB_SHA::7}"
           fi
-          awk -v v="$core" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { f = 0 } f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          # GitHub shows every line end in release notes as a line break, so the
+          # wrapped lines of the changelog are joined again.
+          awk -v v="$core" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { f = 0 } f' CHANGELOG.md | awk '
+            function flush() { if (p != "") print p; p = "" }
+            /^[[:space:]]*```/ { flush(); print; code = !code; next }
+            code { print; next }
+            /^[[:space:]]*$/ { flush(); print ""; next }
+            /^(#|\||[[:space:]]*(- |[0-9]+\. ))/ { flush(); p = $0; next }
+            { sub(/^[[:space:]]+/, ""); p = (p == "" ? $0 : p " " $0) }
+            END { flush() }' > "$RUNNER_TEMP/notes.md"
           if [ ! -s "$RUNNER_TEMP/notes.md" ]; then echo "::error::CHANGELOG.md has no section for $core"; exit 1; fi
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "zip=Win11-Security-Optimizer-$label.zip" >> "$GITHUB_OUTPUT"
           echo "Version $core, release label $label"
+          cat "$RUNNER_TEMP/notes.md"
 
       - name: Zip the repository and write SHA256SUMS.txt
         shell: bash
