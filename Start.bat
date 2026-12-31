@@ -9,13 +9,27 @@ rem    2. Launch the GUI with PowerShell in STA mode.
 rem  No installation, no .exe, no SmartScreen quarantine.
 rem ===================================================================
 
+rem --- Clean start ---
+rem  Find programs through the search path only, never in the current folder.
+set "NoDefaultCurrentDirectoryInExePath=1"
+rem  These variables make .NET load a profiler DLL into every program it starts,
+rem  administrator or not, and any program of yours can set them.
+set "COR_ENABLE_PROFILING="
+set "COR_PROFILER="
+set "COR_PROFILER_PATH="
+set "COR_PROFILER_PATH_32="
+set "COR_PROFILER_PATH_64="
+set "COMPLUS_Version="
+
 rem --- Are we already elevated? (net session only works as admin) ---
 net session >nul 2>&1
 if %errorlevel% EQU 0 goto :run
 
 rem --- Not elevated: relaunch this .bat as administrator ---
+rem  The path travels in a variable, so a folder name with a quote cannot break the command.
 echo Requesting administrator rights...
-powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+set "W11SO_LAUNCHER=%~f0"
+powershell -NoProfile -Command "Start-Process -FilePath $env:W11SO_LAUNCHER -Verb RunAs"
 exit /b
 
 :run

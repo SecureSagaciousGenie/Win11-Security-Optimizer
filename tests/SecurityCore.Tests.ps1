@@ -20,11 +20,10 @@ Describe 'SecurityCore' {
         $script:SavedEnv = @{
             LOCALAPPDATA      = $env:LOCALAPPDATA
             ProgramData       = $env:ProgramData
-            W11SO_SESSION_LOG = $env:W11SO_SESSION_LOG
         }
         $env:LOCALAPPDATA = Join-Path $TestDrive 'LocalAppData'
         $env:ProgramData  = Join-Path $TestDrive 'ProgramData'
-        Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue
+        [System.AppDomain]::CurrentDomain.SetData('W11SO.SessionLog', $null)
         New-Item -ItemType Directory -Path $env:LOCALAPPDATA, $env:ProgramData -Force | Out-Null
 
         . (Join-Path $PSScriptRoot 'Fakes.ps1')
@@ -41,8 +40,6 @@ Describe 'SecurityCore' {
     AfterAll {
         $env:LOCALAPPDATA = $script:SavedEnv.LOCALAPPDATA
         $env:ProgramData  = $script:SavedEnv.ProgramData
-        if ($script:SavedEnv.W11SO_SESSION_LOG) { $env:W11SO_SESSION_LOG = $script:SavedEnv.W11SO_SESSION_LOG }
-        else { Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue }
     }
 
     BeforeEach {
@@ -350,6 +347,7 @@ Describe 'SecurityCore' {
             Mock Test-IsAdmin { $true }
             Mock Set-ToolsFolderAcl { }
             Mock Set-ItemOwnerAdministrators { }
+            Mock Initialize-SecureLogFolder { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
             Mock Test-FolderOwnedBySystemOrAdmins { $true }
             $script:QBase = Join-Path $env:ProgramData 'Win11SecurityOptimizer'
             if (Test-Path -LiteralPath $script:QBase) { Remove-Item -LiteralPath $script:QBase -Recurse -Force }
@@ -363,6 +361,7 @@ Describe 'SecurityCore' {
             $b | Should -Be $script:QBase
             Test-Path -LiteralPath (Join-Path $script:QBase 'backups\Rollback_20260101_000000.ps1') | Should -BeFalse
             Test-Path -LiteralPath (Join-Path $script:QBase 'backups') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:QBase 'logs') | Should -BeTrue
             $q = @(Get-ChildItem -LiteralPath $env:ProgramData -Directory | Where-Object { $_.Name -like 'Win11SecurityOptimizer.untrusted-*' })
             $q.Count | Should -Be 1
             Test-Path -LiteralPath (Join-Path $q[0].FullName 'backups\Rollback_20260101_000000.ps1') | Should -BeTrue

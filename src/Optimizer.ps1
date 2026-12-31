@@ -24,11 +24,20 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+# ---- Clean start -----------------------------------------------------------
+# First, before any command that could load a module. See CleanStart.ps1.
+. ($PSScriptRoot + '\CleanStart.ps1')
+Use-CleanEnvironment
+
 # ---- Locate & load the backend ---------------------------------------------
 $script:ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $script:CorePath  = Join-Path $script:ScriptDir 'SecurityCore.ps1'
 if (-not (Test-Path $script:CorePath)) { throw "SecurityCore.ps1 not found next to Optimizer.ps1 ($script:CorePath)" }
 . $script:CorePath
+
+# Prepare the protected folders now: Add-Type below compiles in the temp folder,
+# and when elevated that has to be the protected one.
+Initialize-Core | Out-Null
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml | Out-Null
 
@@ -572,6 +581,8 @@ function Invoke-Background {
     $rs.ApartmentState = 'STA'
     $rs.ThreadOptions  = 'ReuseThread'
     $rs.Open()
+    # A new runspace can put the user's module folder back in the search path.
+    Use-CleanEnvironment
     $rs.SessionStateProxy.SetVariable('CorePath', $script:CorePath)
     # A scriptblock stays bound to the runspace that created it. Invoked on the
     # background thread it would run against this (UI) runspace while the UI
@@ -1172,7 +1183,7 @@ function Invoke-CardAction {
         }
         'Open location' {
             if ($paths.Count -eq 0) { (Show-AppMessage -Text ('The file no longer exists.') -Title ('Open location') -Buttons ('OK') -Icon ('Information')) | Out-Null; return }
-            Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"{0}"' -f $paths[0])
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('/select,"{0}"' -f $paths[0])
         }
         'Scan with Defender' {
             if (-not $script:State.IsAdmin) { return }
@@ -1632,12 +1643,12 @@ function Complete-FullScan {
 #  RESTORE & LOGS
 # ============================================================================
 function Open-DataFolder {
-    $p = $script:Core.DataPath
-    if ($p -and (Test-Path $p)) { Start-Process explorer.exe $p } 
+    $p = $script:Core.BackupDir
+    if ($p -and (Test-Path $p)) { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"{0}"' -f $p) }
 }
 function Open-RollbackScript {
     $p = $script:Core.RollbackFile
-    if ($p -and (Test-Path $p)) { Start-Process notepad.exe $p }
+    if ($p -and (Test-Path $p)) { Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\notepad.exe') -ArgumentList ('"{0}"' -f $p) }
     else { (Show-AppMessage -Text ('No rollback script yet - it is created after your first change.') -Title ('No rollback yet') -Buttons ('OK') -Icon ('Information')) | Out-Null }
 }
 function Invoke-MakeRestorePoint {
@@ -2085,7 +2096,6 @@ function Register-CrashGuard {
 function Start-Optimizer {
     param([switch]$SelfTest)
 
-    Initialize-Core | Out-Null
     $info = Get-CoreSystemInfo
 
     $script:UIRef = New-OptimizerWindow
@@ -2181,5 +2191,5 @@ function Start-Optimizer {
 }
 
 # ---- entry ----
-Start-Optimizer -SelfTest:$SelfTest
+try { Start-Optimizer -SelfTest:$SelfTest } finally { Remove-SecureTemp }
 

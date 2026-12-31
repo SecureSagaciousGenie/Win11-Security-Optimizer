@@ -21,6 +21,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $exitCode = 3
 try {
+    # First, before any command that could load a module. See CleanStart.ps1.
+    . ($PSScriptRoot + '\CleanStart.ps1')
+    Use-CleanEnvironment
     . (Join-Path $PSScriptRoot 'SecurityCore.ps1')
     Initialize-Core -ReadOnly | Out-Null
     $started = (Get-Date).ToUniversalTime()

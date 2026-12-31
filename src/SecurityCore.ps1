@@ -33,6 +33,8 @@ $script:Core = [ordered]@{
     RootPath      = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
     DataPath      = $null
     LogFile       = $null
+    LogDir        = $null
+    TempDir       = $null
     BackupDir     = $null
     RollbackFile  = $null
     BackupFile    = $null
@@ -56,69 +58,83 @@ $script:ExtraFixActions     = @{}
 $script:ExtraFixTests       = @{}
 
 function Initialize-Core {
-    <# Sets up the data/log folder. Safe to call repeatedly.
-       The session LOG file is shared across every runspace in this process so the
-       Restore & Logs tab sees ALL activity (background scans run in child
-       runspaces that each call Initialize-Core). We key it off an environment
-       variable - env vars are per-process, so all runspaces inherit the same
-       log path. Rollback/backup files remain per-call-timestamp.
+    <# Sets up the folders and the session log. Safe to call repeatedly.
 
-       SECURITY: the rollback script is meant to be run ELEVATED, so it must not
-       live anywhere a non-admin process could tamper with it before the user runs
-       it. When elevated, rollback + backup files are written under an ACL-locked
-       %ProgramData% tree (Administrators/SYSTEM write, Users read-only). Logs stay
-       in %LOCALAPPDATA% because they are only ever read, never executed.
+       SECURITY: elevated, everything this tool writes goes under an ACL-locked
+       %ProgramData% tree, because a program running as the same user can change
+       anything in that user's own folders. The rollback script is later run
+       elevated, the log is written to elevated, and hunt results are read back.
+       Without elevation the user's own folder is used; there is nothing to gain
+       from changing it then.
 
-       -ReadOnly is for background runspaces: it never creates, re-owns, locks or
-       quarantines anything under %ProgramData%. It reuses the secure backups
-       folder only when it already exists and is owned by Administrators/SYSTEM. #>
+       The session log is shared by every runspace in this process so the
+       Restore & Logs tab shows all activity. The path is kept in the .NET
+       application domain, which only this process can set. (Up to 1.2.0 it was
+       an environment variable, which any program of the user can set.)
+
+       -ReadOnly is for background runspaces and Scan.ps1: it never creates,
+       re-owns, locks or quarantines anything under %ProgramData%. It reuses the
+       protected folders only when they already exist and are owned by
+       Administrators/SYSTEM. #>
     param([string]$DataPath, [switch]$ReadOnly)
     if (-not $DataPath) {
         $DataPath = Join-Path $env:LOCALAPPDATA 'Win11SecurityOptimizer'
     }
     $script:Core.DataPath = $DataPath
-    foreach ($sub in @('', 'logs', 'backups')) {
-        $p = if ($sub) { Join-Path $DataPath $sub } else { $DataPath }
-        if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
-    }
-    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-    # Shared session log: reuse the one already chosen for this process if present.
-    if ($env:W11SO_SESSION_LOG) {
-        $script:Core.LogFile = $env:W11SO_SESSION_LOG
-    } else {
-        $script:Core.LogFile = Join-Path $DataPath ("logs\session_{0}.log" -f $stamp)
-        $env:W11SO_SESSION_LOG = $script:Core.LogFile
-    }
-    # Rollback/backup go to the admin-locked ProgramData tree when elevated.
-    # The rollback script is run ELEVATED, so it must not sit anywhere a non-admin
-    # process could tamper with it. The WHOLE base folder gets the same ownership
-    # gate + quarantine-and-recreate as the tools folder (a standard user who
-    # pre-creates C:\ProgramData\Win11SecurityOptimizer, or its backups subfolder,
-    # keeps ownership and could swap in a malicious Rollback_*.ps1). If securing
-    # fails while elevated we DO fall back to %LOCALAPPDATA% so the app still works,
-    # but we record a warning for the UI instead of failing silently.
-    $backupDir = Join-Path $DataPath 'backups'
     $script:Core.SecureSetupWarning = $null
-    if ($ReadOnly) {
-        if (Test-IsAdmin) {
-            $secureBackups = Join-Path $env:ProgramData 'Win11SecurityOptimizer\backups'
-            if ((Test-Path -LiteralPath $secureBackups -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $secureBackups)) {
-                $backupDir = $secureBackups
-            }
-        }
-    } elseif (Test-IsAdmin) {
+    $elevated = Test-IsAdmin
+    $base = $null
+    if ($elevated -and $ReadOnly) {
+        $candidate = Join-Path $env:ProgramData 'Win11SecurityOptimizer'
+        $backups = Join-Path $candidate 'backups'
+        if ((Test-Path -LiteralPath $backups -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $backups)) { $base = $candidate }
+    } elseif ($elevated) {
         $script:Core.SecureSetupNotice = $null
         try {
-            $secureBase = Initialize-SecureBase    # verifies ownership, recreates if planted, locks ACL
-            $secureBackups = Join-Path $secureBase 'backups'
-            if (-not (Test-Path $secureBackups)) { New-Item -ItemType Directory -Path $secureBackups -Force | Out-Null }
-            Set-TreeOwnerToAdministrators -Path $secureBackups   # our own folder -> Administrators-owned so the gate stays green
-            $backupDir = $secureBackups
+            # Verifies ownership of the whole tree, recreates it if it was
+            # planted and locks the ACL. If that fails we fall back to the user's
+            # folder so the app still works, and record a warning for the UI.
+            $base = Initialize-SecureBase
+            Set-TreeOwnerToAdministrators -Path (Join-Path $base 'backups')
         } catch {
+            $base = $null
             $script:Core.SecureSetupWarning = ("Could not secure the system data folder C:\ProgramData\Win11SecurityOptimizer ({0}). Rollback and backup files for this session will be written to your user profile (%LOCALAPPDATA%) instead, where another program running as you could modify them before you run the rollback. Re-run as administrator, or check who owns that folder in File Explorer (Properties > Security > Advanced > Owner)." -f $_.Exception.Message)
-            Write-CoreLog -Message $script:Core.SecureSetupWarning -Level WARN
         }
+        try { Initialize-SecureTemp } catch { Write-CoreLog -Message ("Could not prepare a protected temp folder: {0}" -f $_.Exception.Message) -Level WARN }
     }
+
+    $shared = [string][System.AppDomain]::CurrentDomain.GetData('W11SO.SessionLog')
+    $backupDir = $null; $logDir = $null
+    if ($base) {
+        $backupDir = Join-Path $base 'backups'
+        $candidate = Join-Path $base 'logs'
+        # Scan.ps1 is read-only and has no session log yet, so it logs to the
+        # user's folder and leaves %ProgramData% alone.
+        if ($ReadOnly -and -not $shared) { $candidate = '' }
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Container) -and (Test-FolderOwnedBySystemOrAdmins $candidate)) { $logDir = $candidate }
+    }
+    if (-not $backupDir -or -not $logDir) {
+        foreach ($sub in @('', 'logs', 'backups')) {
+            $p = if ($sub) { Join-Path $DataPath $sub } else { $DataPath }
+            # A link here would send elevated writes to a place of someone
+            # else's choosing. Rename the link, never follow it.
+            if ($elevated -and -not (Test-PlainFolder $p)) { [void](Move-TreeToQuarantine -Path $p) }
+            if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+        }
+        if (-not $backupDir) { $backupDir = Join-Path $DataPath 'backups' }
+        if (-not $logDir) { $logDir = Join-Path $DataPath 'logs' }
+    }
+    $script:Core.LogDir = $logDir
+
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    if ($shared) {
+        $script:Core.LogFile = $shared
+    } else {
+        $script:Core.LogFile = Join-Path $logDir ("session_{0}.log" -f $stamp)
+        [System.AppDomain]::CurrentDomain.SetData('W11SO.SessionLog', $script:Core.LogFile)
+    }
+    if ($script:Core.SecureSetupWarning) { Write-CoreLog -Message $script:Core.SecureSetupWarning -Level WARN }
+
     $script:Core.BackupDir    = $backupDir
     $script:Core.RollbackFile = Join-Path $backupDir ("Rollback_{0}.ps1" -f $stamp)
     $script:Core.BackupFile   = Join-Path $backupDir ("Backup_{0}.json"  -f $stamp)
@@ -133,7 +149,11 @@ function Write-CoreLog {
     )
     $line = ('{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message)
     if ($script:Core.LogFile) {
-        try { Add-Content -Path $script:Core.LogFile -Value $line -Encoding UTF8 } catch { }
+        try {
+            # Creating the file goes through Write-SecureFile so Administrators own it.
+            if (Test-Path -LiteralPath $script:Core.LogFile) { Add-Content -LiteralPath $script:Core.LogFile -Value $line -Encoding UTF8 }
+            else { Write-SecureFile -Path $script:Core.LogFile -Value $line }
+        } catch { }
     }
     # Also surface to a UI callback if one is registered.
     if ($script:Core.Contains('LogCallback') -and $script:Core.LogCallback) {
@@ -248,8 +268,10 @@ function Save-RollbackArtifacts {
 
     HOW TO USE:
       1. Open an elevated PowerShell (Run as administrator).
-      2. Run:  powershell -ExecutionPolicy Bypass -File "$($script:Core.RollbackFile)"
+      2. Run:  powershell -NoProfile -ExecutionPolicy Bypass -File "$($script:Core.RollbackFile)"
 #>
+# Load Windows' own modules only, never a copy from a user folder.
+`$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
 Write-Host 'Rolling back Windows 11 Security Optimizer changes...' -ForegroundColor Cyan
 
 "@
@@ -2331,13 +2353,14 @@ function Initialize-SecureBase {
     if (-not (Test-Path $base)) { New-Item -ItemType Directory -Path $base -Force | Out-Null }
     Set-ToolsFolderAcl -Path $base
     if (-not (Test-FolderOwnedBySystemOrAdmins $base)) { throw 'The system data folder could not be secured (ownership check failed after locking).' }
-    # Recreate backups at once so this session's rollback path stays valid even
+    # Recreate backups and logs at once so this session's paths stay valid even
     # when the base is quarantined mid-session (for example from Pro Tools).
     $backups = Join-Path $base 'backups'
     if (-not (Test-Path -LiteralPath $backups)) {
         New-Item -ItemType Directory -Path $backups -Force | Out-Null
         Set-ItemOwnerAdministrators -Path $backups
     }
+    Initialize-SecureLogFolder -Path (Join-Path $base 'logs')
     return $base
 }
 
@@ -2397,6 +2420,83 @@ function Set-ToolsFolderAcl {
     } catch {
         Write-CoreLog -Message ("Could not lock tools folder ACL: {0}" -f $_.Exception.Message) -Level WARN
     }
+}
+
+function Test-PlainFolder {
+    <# False when the path is a junction or symlink. A path that does not exist
+       yet counts as plain. #>
+    param([Parameter(Mandatory)][string]$Path)
+    try { $attributes = [System.IO.File]::GetAttributes($Path) }
+    catch [System.IO.FileNotFoundException] { return $true }
+    catch [System.IO.DirectoryNotFoundException] { return $true }
+    return (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)
+}
+
+function New-PrivateFolderAcl {
+    <# Administrators and SYSTEM full control, nobody else, nothing inherited.
+       The owner of a file can normally rewrite its permissions, and files an
+       elevated admin creates are owned by that user, so OWNER RIGHTS is limited
+       to reading them. -Reader adds one account that may read. #>
+    param([System.Security.Principal.SecurityIdentifier]$Reader)
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $none = [System.Security.AccessControl.PropagationFlags]::None
+    $grants = @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-3-4', 'ReadPermissions'))
+    if ($Reader) { $grants += , @($Reader.Value, 'ReadAndExecute') }
+    foreach ($g in $grants) {
+        $sid = New-Object System.Security.Principal.SecurityIdentifier $g[0]
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, $g[1], $inherit, $none, 'Allow')))
+    }
+    $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    return $acl
+}
+
+function Initialize-SecureLogFolder {
+    <# Elevated only: the logs folder under the secure base. Session logs and
+       hunt results name users, files and command lines, so other accounts on
+       the PC cannot read them. The person running the tool can. #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    Set-Acl -LiteralPath $Path -AclObject (New-PrivateFolderAcl -Reader $me)
+}
+
+function Initialize-SecureTemp {
+    <# Elevated only: a temp folder for this process that nothing without
+       administrator rights can open. Add-Type compiles in the temp folder and
+       loads the result, so in the user's own temp folder another program could
+       swap it. Removed by Remove-SecureTemp when the window closes. #>
+    if ($script:Core.TempDir) { return }
+    $prefix = Join-Path $env:ProgramData 'Win11SecurityOptimizer-temp-'
+    # Folders left by a session that crashed. Only ones we own: a normal user
+    # can create a folder with this name but cannot make Administrators own it.
+    foreach ($old in @(Get-ChildItem -Path ($prefix + '*') -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($old.LastWriteTime -lt (Get-Date).AddDays(-1) -and (Test-PlainFolder $old.FullName) -and (Test-FolderOwnedBySystemOrAdmins $old.FullName)) {
+            Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $path = $prefix + [guid]::NewGuid().ToString('N')
+    # Created with its permissions in one step, so there is no moment when it is open.
+    [void][System.IO.Directory]::CreateDirectory($path, (New-PrivateFolderAcl))
+    $script:Core.TempDir = $path
+    $env:TEMP = $path
+    $env:TMP = $path
+}
+
+function Remove-SecureTemp {
+    if (-not $script:Core.TempDir) { return }
+    Remove-Item -LiteralPath $script:Core.TempDir -Recurse -Force -ErrorAction SilentlyContinue
+    $script:Core.TempDir = $null
+}
+
+function Protect-ToolOutput {
+    <# Hand a results file written by an external tool to Administrators, so the
+       ownership check on the next start stays green. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $base = (Join-Path $env:ProgramData 'Win11SecurityOptimizer') + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $Path.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { Set-ItemOwnerAdministrators -Path $Path }
 }
 
 function Set-TreeOwnerToAdministrators {
@@ -2814,7 +2914,7 @@ function Invoke-HayabusaScan {
     param([Parameter(Mandatory)][string]$ExePath, [string]$MinLevel = 'medium', [scriptblock]$Progress)
     $report = { param($m) if ($Progress) { try { & $Progress $m } catch { } }; Write-CoreLog -Message $m -Level INFO }
     $toolDir = Split-Path $ExePath -Parent
-    $outCsv  = Join-Path $script:Core.DataPath ("logs\hayabusa_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $outCsv  = Join-Path $script:Core.LogDir ("hayabusa_{0}.csv" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     # dfir-timeline over the LIVE local logs (-l). -w disables the interactive
     # wizard, -C overwrites, -m sets the minimum rule level, -p standard profile,
     # -K no color, -Q quiet errors. (Subcommand/flags verified against v4.x.)
@@ -2824,7 +2924,7 @@ function Invoke-HayabusaScan {
     try {
         Push-Location $toolDir
         $run = Invoke-NativeCommand -FilePath $ExePath -ArgumentList $hArgs
-    } finally { Pop-Location }
+    } finally { Pop-Location; Protect-ToolOutput -Path $outCsv }
     Write-CoreLog -Message ("Hayabusa finished (exit {0}). Output: {1}" -f $run.ExitCode, $outCsv) -Level INFO
     return [pscustomobject]@{ OutputPath=$outCsv; StdOut=[string]$run.Output; ExitCode=$run.ExitCode; Kind='HayabusaCsv' }
 }
@@ -2855,7 +2955,7 @@ function Invoke-ChainsawScan {
     )
     $report = { param($m) if ($Progress) { try { & $Progress $m } catch { } }; Write-CoreLog -Message $m -Level INFO }
     $toolDir = Split-Path $ExePath -Parent
-    $outJson = Join-Path $script:Core.DataPath ("logs\chainsaw_{0}.json" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $outJson = Join-Path $script:Core.LogDir ("chainsaw_{0}.json" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     $logDir  = Join-Path $env:SystemRoot 'System32\winevt\Logs'
 
     # Locate the sigma rules / detection rules / mapping that ship in the +rules bundle.
@@ -2882,7 +2982,7 @@ function Invoke-ChainsawScan {
     try {
         Push-Location $toolDir
         $run = Invoke-NativeCommand -FilePath $ExePath -ArgumentList $csArgs
-    } finally { Pop-Location }
+    } finally { Pop-Location; Protect-ToolOutput -Path $outJson }
     Write-CoreLog -Message ("Chainsaw finished (exit {0}). Output: {1}" -f $run.ExitCode, $outJson) -Level INFO
     if (-not (Test-Path -LiteralPath $outJson)) {
         $tail = [string]$run.Output

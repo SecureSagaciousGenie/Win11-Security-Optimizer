@@ -160,7 +160,7 @@ pre { white-space: pre-wrap; word-wrap: break-word; font-family: Consolas, monos
     }
     [void]$sb.AppendLine('<h2>Rollback</h2>')
     if ($RollbackPath -and @($Changes).Count -gt 0) {
-        [void]$sb.AppendLine(('<p>To undo this session''s changes, run this script in an elevated PowerShell after reviewing it:</p><pre>powershell -ExecutionPolicy Bypass -File "{0}"</pre>' -f (& $h $RollbackPath)))
+        [void]$sb.AppendLine(('<p>To undo this session''s changes, run this script in an elevated PowerShell after reviewing it:</p><pre>powershell -NoProfile -ExecutionPolicy Bypass -File "{0}"</pre>' -f (& $h $RollbackPath)))
     } else { [void]$sb.AppendLine('<p class="muted">Nothing to roll back.</p>') }
 
     [void]$sb.AppendLine('<h2>External tools</h2>')

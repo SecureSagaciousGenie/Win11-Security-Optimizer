@@ -12,10 +12,10 @@ BeforeDiscovery {
 Describe 'Features' {
     BeforeAll {
         $script:RepoRoot = Split-Path -Parent $PSScriptRoot
-        $script:SavedEnv = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramData = $env:ProgramData; W11SO_SESSION_LOG = $env:W11SO_SESSION_LOG }
+        $script:SavedEnv = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramData = $env:ProgramData }
         $env:LOCALAPPDATA = Join-Path $TestDrive 'LocalAppData'
         $env:ProgramData  = Join-Path $TestDrive 'ProgramData'
-        Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue
+        [System.AppDomain]::CurrentDomain.SetData('W11SO.SessionLog', $null)
         New-Item -ItemType Directory -Path $env:LOCALAPPDATA, $env:ProgramData -Force | Out-Null
 
         . (Join-Path $PSScriptRoot 'Fakes.ps1')
@@ -44,8 +44,6 @@ Describe 'Features' {
     AfterAll {
         $env:LOCALAPPDATA = $script:SavedEnv.LOCALAPPDATA
         $env:ProgramData  = $script:SavedEnv.ProgramData
-        if ($script:SavedEnv.W11SO_SESSION_LOG) { $env:W11SO_SESSION_LOG = $script:SavedEnv.W11SO_SESSION_LOG }
-        else { Remove-Item -Path Env:\W11SO_SESSION_LOG -ErrorAction SilentlyContinue }
     }
     BeforeEach { Set-StrictMode -Version 2.0 }
 
